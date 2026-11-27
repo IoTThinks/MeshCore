@@ -8,12 +8,26 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#include <helpers/FirmwareRecovery.h>
 
 #include <SPIFFS.h>
 
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   inhibit_sleep = true;   // prevent sleep during OTA
   WiFi.softAP("MeshCore-OTA", NULL);
+
+  // A/B only for the repeater app on a two-slot table: mark the pending upload before the POST
+  // handler runs (user-approved timing). Room servers and sensors keep the stock Update path.
+  char mode[72];
+  if (FirmwareRecovery::isABActive()) {
+    FirmwareRecovery::markOTAPending();
+    snprintf(mode, sizeof(mode), "startOTAUpdate: A/B OTA (writes inactive slot)");
+  } else if (FirmwareRecovery::isABAvailable()) {
+    snprintf(mode, sizeof(mode), "startOTAUpdate: stock Update (writes inactive slot)");
+  } else {
+    snprintf(mode, sizeof(mode), "startOTAUpdate: stock Update (single app slot)");
+  }
+  Serial.println(mode);
 
   sprintf(reply, "Started: http://%s/update", WiFi.softAPIP().toString().c_str());
   MESH_DEBUG_PRINTLN("startOTAUpdate: %s", reply);
