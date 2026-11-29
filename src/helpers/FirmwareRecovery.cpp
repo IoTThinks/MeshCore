@@ -31,6 +31,7 @@ static bool s_ab_available = false;
 // Set by begin(): only an app that opts into recovery (the repeater) may enter the A/B path.
 static bool s_ab_app = false;
 static bool s_stabilizing = false;
+static uint32_t s_stab_started = 0;                  // millis() when the health task was created
 static volatile bool s_ready = false;                // set by markReady() after the baseline is published
 static volatile uint32_t s_ready_at = 0;             // millis() of the first completed mesh loop
 static volatile uint32_t s_ready_tick_baseline = 0;  // s_loop_completed at that moment
@@ -370,6 +371,7 @@ void stabilizationTask(void *args) {
 void startStabilizationTask() {
   if (s_stabilizing) return;
   s_stabilizing = true;
+  s_stab_started = millis();
   BaseType_t ret =
       xTaskCreatePinnedToCore(stabilizationTask, "ota_stabilize", 16384, nullptr, 5, nullptr, 1);
   if (ret != pdPASS) {
@@ -571,6 +573,15 @@ bool isStabilizing() {
   // True from task creation until the post-OTA verdict (or an early setup failure).
   // ESP32Board::sleep() reads this, so light sleep stays off for the whole health window.
   return s_stabilizing;
+}
+
+uint32_t stabilizationRemainingMs() {
+  if (!s_stabilizing) return 0;
+  // Before the first completed mesh loop the whole window runs from task creation; after it the
+  // pass condition is a fresh 90 s from that ready point (mirrors stabilizationTask()).
+  const uint32_t anchor = s_ready ? s_ready_at : s_stab_started;
+  const uint32_t elapsed = millis() - anchor;
+  return elapsed >= OTA_HEALTH_WINDOW_MS ? 0 : OTA_HEALTH_WINDOW_MS - elapsed;
 }
 
 bool isSyncing() {
