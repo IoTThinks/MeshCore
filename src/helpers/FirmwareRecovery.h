@@ -62,6 +62,8 @@ void abortOTAPending();
 void markReady();
 
 bool isStabilizing();
+// Milliseconds left in the post-OTA health window, 0 when no stabilization is running.
+uint32_t stabilizationRemainingMs();
 bool isSyncing();
 // True from startOTAUpdate()/markOTAPending() until the upload aborts or the device reboots.
 // A manual slot sync must not race an upload that owns the inactive slot.

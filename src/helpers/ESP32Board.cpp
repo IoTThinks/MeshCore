@@ -13,6 +13,22 @@
 #include <SPIFFS.h>
 
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
+  // Refuse before the radio and the web server are started: during the post-OTA health window the
+  // inactive slot holds the rollback image, and a slot sync is writing it. Accepting here would
+  // only fail later at the upload's first chunk with a 503 the user cannot act on. The upload
+  // handler keeps its own guard as defence in depth.
+  if (FirmwareRecovery::isStabilizing()) {
+    uint32_t secs = (FirmwareRecovery::stabilizationRemainingMs() + 999) / 1000;
+    sprintf(reply, "Refused: post-OTA health check running, retry in %lu s", (unsigned long)secs);
+    Serial.println(reply);
+    return false;
+  }
+  if (FirmwareRecovery::isSyncing()) {
+    strcpy(reply, "Refused: slot sync in progress");
+    Serial.println(reply);
+    return false;
+  }
+
   inhibit_sleep = true;   // prevent sleep during OTA
   WiFi.softAP("MeshCore-OTA", NULL);
 

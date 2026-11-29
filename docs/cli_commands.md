@@ -89,6 +89,8 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Note:** `-D OTA_AB_ENABLED=1` is defined once, globally, in `[esp32_base]` in `platformio.ini`, so every ESP32 build compiles the A/B code in. A/B is active only inside the repeater app, after `FirmwareRecovery::begin()` runs, and only when the partition table has two OTA app slots; `get boot.slot` shows this with its `A/B available:` and `active:` fields. Room server, sensor, companion and KISS builds, and all C6/nRF52 targets, stay on the stock Arduino-ESP32 `Update` path. On an active A/B repeater the update is written to the inactive slot and the device switches to it after the transfer completes. Builds without that flag use the stock Arduino-ESP32 `Update` path, which is still dual-slot aware when the table has two app slots: it writes the inactive slot and switches the boot partition, it does not overwrite the running image. What `-D OTA_AB_ENABLED=1` adds on top is a health gate after the switch, rollback to the previous slot if the new image fails, and an explicit slot sync command. A table with only one app slot has no partition for `Update` to write, so `start ota` fails on such a build; getting a second slot requires a full reflash (merged image over USB/serial).
 
+If the device is still inside the post-OTA health window, or a slot sync is running, `start ota` refuses immediately with `Refused: post-OTA health check running, retry in N s` (or `Refused: slot sync in progress`) instead of starting the upload server only to reject the transfer at its first chunk with `503 Service Unavailable`.
+
 ---
 
 ### Show the boot slot and A/B status
