@@ -544,6 +544,14 @@ static void bsec_save_state() {
 }
 
 static uint8_t init_bme680_bsec(TwoWire* wire, uint8_t addr) {
+  // PowerSaving variant
+  // Read the chip ID (reg 0xD0): BME680/688 = 0x61, BME280 = 0x60, BMP280 = 0x58
+  wire->beginTransmission(addr);
+  wire->write(0xD0);
+  if (wire->endTransmission(false) != 0) return 0;
+  if (wire->requestFrom(addr, (uint8_t)1) != 1) return 0;
+  if (wire->read() != 0x61) return 0;
+
   bsec_iaq.begin(addr, *wire);
   if (bsec_iaq.bsecStatus != BSEC_OK) return 0;
 
