@@ -1,3 +1,8 @@
+// License-Identifier: MIT
+// Copyright (c) 2026 D.Roberts, https://github.com/HeyVern
+//
+// FEM.RXPS: Powersavings captured by gating FEM LNA during sleep intervals using ULP co-processor.
+// Written for Kevin Le's (IoTThinks) MeshCore PowerSaving firmware.
 #pragma once
 
 #include <sdkconfig.h>
