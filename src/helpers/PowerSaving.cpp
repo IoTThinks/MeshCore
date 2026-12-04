@@ -25,7 +25,7 @@ void PowerSaving::enableCompanionPowerSaving() {
 #elif defined(BLE_PIN_CODE) || defined(ENABLE_USB_INTERFACE)
   // Frequency scaling and no light sleep
   // Heltec v3... (BLE/USB companions)
-  configurePowerManagement(80, 10, false);
+  configurePowerManagement(80, 20, false);
 #endif
 }
 
