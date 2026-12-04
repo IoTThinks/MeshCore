@@ -952,9 +952,12 @@ void EnvironmentSensorManager::start_gps() {
   }
 
   #ifdef RAK_WISBLOCK_GPS
-    #ifndef RAK_3401
-    pinMode(gpsResetPin, OUTPUT);
-    digitalWrite(gpsResetPin, HIGH);
+    #if defined(RAK_3401) && !defined(VARIANT_5V)
+      // RAK3401 battery variant: WB_IO2 powers the PA, never toggle it.
+    #else
+      // Other boards (incl. RAK3401 5V): turn on GPS.
+      pinMode(gpsResetPin, OUTPUT);
+      digitalWrite(gpsResetPin, HIGH);
     #endif
     return;
   #endif
@@ -979,9 +982,12 @@ void EnvironmentSensorManager::stop_gps() {
   }
 
   #ifdef RAK_WISBLOCK_GPS
-    #ifndef RAK_3401 // rak3401 shouldn't turn off WB_IO2 as it powers the PA
-    pinMode(gpsResetPin, OUTPUT);
-    digitalWrite(gpsResetPin, LOW);
+    #if defined(RAK_3401) && !defined(VARIANT_5V)
+      // RAK3401 battery variant: WB_IO2 powers the PA, keep it on.
+    #else
+      // Other boards (incl. RAK3401 5V): turn off GPS.
+      pinMode(gpsResetPin, OUTPUT);
+      digitalWrite(gpsResetPin, LOW);
     #endif
     return;
   #endif
