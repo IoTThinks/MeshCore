@@ -2596,5 +2596,8 @@ bool MyMesh::advert() {
 // PowerSaving variant
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
+  // PowerSaving variant
+  // For boards using HW USB CDC, skip sleep if connected to PC via USB
+  if (PowerSaving::hasUsbPendingWork()) return true;
   return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0 || isTransmitting() || _prefs.getRadioPrefs()->isRxPowerSavingCalibrationActive();
 }
