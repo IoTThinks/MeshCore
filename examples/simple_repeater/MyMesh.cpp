@@ -1682,10 +1682,6 @@ bool MyMesh::hasPendingWork() const {
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
 
-// For boards using HW USB CDC, skip sleep if connected to PC via USB
-#if defined(ESP_PLATFORM) && ARDUINO_USB_CDC_ON_BOOT == 1 && ARDUINO_USB_MODE == 1
-  if (isUsbConnected()) return true;
-#endif
   // PowerSaving variant
   // For boards using HW USB CDC, skip sleep if connected to PC via USB
   if (PowerSaving::hasUsbPendingWork()) return true;

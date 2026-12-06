@@ -74,15 +74,17 @@ esp_err_t PowerSaving::configurePowerManagement(int max_freq_mhz, int min_freq_m
 #endif
 
 // Return true if MCU needs to stay awake for USB
-bool PowerSaving::hasUsbPendingWork() {
-#if ESP32_HW_USB_CDC
+bool PowerSaving::hasUsbPendingWork() { // Kevin
+#if defined(NRF52_PLATFORM) // NRF52
+  return false;
+#elif defined(ESP32_HW_USB_CDC) && ESP32_HW_USB_CDC == 1 // ESP32, HW CDC
   static uint32_t lastPluggedMs = 0;
   if (Serial.isPlugged()) lastPluggedMs = millis(); // PC detected: Save the time
   if (lastPluggedMs == 0) return false; // Has not plugged to PC
 
   return millis() - lastPluggedMs < USB_UNPLUG_DELAY_MS;
 #else
-  return false; // UART boards (Heltec V3), nRF52, etc.
+  return true; // Default, including ESP32 with external UART or Tiny CDC
 #endif
 }
 
