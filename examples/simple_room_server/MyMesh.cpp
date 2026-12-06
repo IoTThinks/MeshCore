@@ -711,6 +711,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   _prefs.rxps.enabled = 1;
   _prefs.rxps.level = 6;
   _prefs.rxps.preamble = 16;
+
+  // FEM RXPS defaults
+  _prefs.radio_fem_rxps = 1;
 }
 
 void MyMesh::begin(FILESYSTEM *fs) {

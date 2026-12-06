@@ -72,7 +72,7 @@ public:
   RxPowerSavingConfig rxps;
   uint8_t radio_fem_rxgain = 0; // LoRa FEM RX gain setting
   uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
-  uint8_t radio_fem_rxps = 1; // PowerSaving variant
+  uint8_t radio_fem_rxps = 0;   // PowerSaving variant, FEM RXPS
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
