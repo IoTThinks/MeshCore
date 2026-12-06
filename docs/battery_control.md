@@ -1,19 +1,20 @@
-# Battery-controlled forwarding
+# Battery Control
 
-The repeater can stop forwarding packets automatically when the battery voltage gets low, and start again once the battery has recovered. This saves power on solar or battery-powered nodes, so the node stays alive and reachable instead of draining completely.
+Battery control can adjust the behaviour of repeaters, room servers and companions based on battery level.
+- The repeater can stop forwarding packets automatically when the battery voltage gets low, and start again once the battery has recovered. This saves power on solar or battery-powered nodes, so the node stays alive and reachable instead of draining completely.
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `battery` | Shows the current battery voltage, the forwarding state (`on` / `SUSPENDED`) and the configured thresholds. |
-| `battery off` | Disables battery-controlled forwarding. |
-| `battery <suspend-mV> <resume-mV>` | Enables the feature. Forwarding is suspended when the battery drops below `<suspend-mV>` and resumed when it reaches `<resume-mV>` or higher. |
+| `batcontrol` | Shows the current battery voltage, the forwarding state (`on` / `SUSPENDED`) and the configured thresholds. |
+| `batcontrol off` | Disables battery control. |
+| `batcontrol <suspend-mV> <resume-mV>` | Enables the feature. Forwarding is suspended when the battery drops below `<suspend-mV>` and resumed when it reaches `<resume-mV>` or higher. |
 
 ## Example
 
 ```
-battery 3300 3500
+batcontrol 3300 3500
 ```
 
 Forwarding stops below 3.30 V and starts again at 3.50 V.

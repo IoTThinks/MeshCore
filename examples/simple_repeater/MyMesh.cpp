@@ -1499,8 +1499,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char *
         }
       }
     }
-  } else if (memcmp(command, "battery", 7) == 0 && (command[7] == 0 || command[7] == ' ')) {
-    handleBatteryCmd(&command[7], reply);
+  } else if (memcmp(command, "batcontrol", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
+    handleBatteryCmd(&command[10], reply);
   } else if (memcmp(command, "discover.neighbors", 18) == 0) {
     const char* sub = command + 18;
     while (*sub == ' ') sub++;
@@ -1595,7 +1595,7 @@ void MyMesh::handleBatteryCmd(const char* args, char* reply) {
   ok = ok && ep != sp;
   while (ok && *ep == ' ') ep++;
   if (!ok || *ep != 0) {
-    strcpy(reply, "Err - usage: battery [off | <suspend-mV> <resume-mV>]");
+    strcpy(reply, "Err - usage: batcontrol [off | <suspend-mV> <resume-mV>]");
     return;
   }
   if (susp < BATT_FWD_MIN_MV || res > BATT_FWD_MAX_MV) {
@@ -1675,24 +1675,6 @@ void MyMesh::loop() {
   uptime_millis += now - last_millis;
   last_millis = now;
 }
-
-// Only for boards using HW USB CDC (Heltec V4, XIAO S3/C3/C6...)
-#if defined(ESP_PLATFORM) && ARDUINO_USB_CDC_ON_BOOT == 1 && ARDUINO_USB_MODE == 1
-#define USB_UNPLUG_DELAY_MS 5000
-
-inline bool isUsbConnected() {
-  static uint32_t lastPluggedMs = 0;
-
-  // PC detected: Save the time
-  if (Serial.isPlugged()) lastPluggedMs = millis();
-
-  // Has not plugged to PC
-  if (lastPluggedMs == 0) return false;
-
-  return millis() - lastPluggedMs < USB_UNPLUG_DELAY_MS;
-}
-
-#endif
 
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
