@@ -956,6 +956,9 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   _prefs.rxps.enabled = 1;
   _prefs.rxps.level = 6;
   _prefs.rxps.preamble = 16;
+
+  // FEM RXPS defaults
+  // _prefs.radio_fem_rxps = 1; // Coming soon
 }
 
 void MyMesh::begin() {
