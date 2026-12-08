@@ -328,10 +328,11 @@ void loop() {
         vTaskDelay(pdMS_TO_TICKS(10));                                               // attempt to sleep
       }
   #elif defined(ENABLE_USB_INTERFACE)
-      if(!usb_serial_interface.isReadBusy() && !usb_serial_interface.isWriteBusy()){
-        vTaskDelay(pdMS_TO_TICKS(10)); // attempt to sleep
-      }
-  #endif
+    if (!PowerSaving::hasUsbPendingWork() && 
+        !usb_serial_interface.isReadBusy() && !usb_serial_interface.isWriteBusy()) {
+      vTaskDelay(pdMS_TO_TICKS(10)); // attempt to sleep
+    }
+#endif
 #endif
   }
 
