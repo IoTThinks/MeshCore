@@ -3,6 +3,9 @@
 
 #include "MyMesh.h"
 
+// PowerSaving variant
+#include "helpers/PowerSaving.h"
+
 #ifdef DISPLAY_CLASS
   #include "UITask.h"
   static UITask ui_task(board, display);
@@ -30,7 +33,7 @@ static char ethernet_command[160];
 // For power saving
 // For boards using HW USB CDC
 // The first sleep (if enabled) from boot
-#if defined(ESP_PLATFORM) && ARDUINO_USB_CDC_ON_BOOT == 1 && ARDUINO_USB_MODE == 1
+#if defined(ESP32_HW_USB_CDC) && ESP32_HW_USB_CDC == 1
 unsigned long POWERSAVING_FIRSTSLEEP_SECS = 10;
 #else
 unsigned long POWERSAVING_FIRSTSLEEP_SECS = 300;
@@ -227,8 +230,9 @@ void loop() {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #else
-    if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
-      board.sleep(1); // Sleep. Wake up after a while or when receiving a LoRa packet
+    if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000) &&
+        !PowerSaving::hasUsbPendingWork()) { // To check if it is time to sleep
+      board.sleep(1);                        // Sleep. Wake up after a while or when receiving a LoRa packet
     }
 #endif
   }

@@ -74,7 +74,7 @@ esp_err_t PowerSaving::configurePowerManagement(int max_freq_mhz, int min_freq_m
 #endif
 
 // Return true if MCU needs to stay awake for USB
-bool PowerSaving::hasUsbPendingWork() { // Kevin
+bool PowerSaving::hasUsbPendingWork() {
 #if defined(NRF52_PLATFORM) // NRF52
   return false;
 #elif defined(ESP32_HW_USB_CDC) && ESP32_HW_USB_CDC == 1 // ESP32, HW CDC
@@ -83,8 +83,10 @@ bool PowerSaving::hasUsbPendingWork() { // Kevin
   if (lastPluggedMs == 0) return false; // Has not plugged to PC
 
   return millis() - lastPluggedMs < USB_UNPLUG_DELAY_MS;
+#elif defined(ENABLE_USB_INTERFACE)
+  return true; // USB companion for ESP32 with external UART or Tiny CDC
 #else
-  return true; // Default, including ESP32 with external UART or Tiny CDC
+  return false; // Repeater / room servers for ESP32 with external UART or Tiny CDC
 #endif
 }
 
