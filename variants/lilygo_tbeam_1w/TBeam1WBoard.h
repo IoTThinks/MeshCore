@@ -70,7 +70,9 @@ public:
   void onAfterTransmit() override;
   uint16_t getBattMilliVolts() override;
   const char* getManufacturerName() const override;
-  void powerOff() override;
+
+  // PowerSaving variant
+  void shutdownPeripherals() override;
 
   void setFanEnabled(bool enabled);
   bool isFanEnabled() const;

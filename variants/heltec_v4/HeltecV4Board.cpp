@@ -7,6 +7,8 @@ void HeltecV4Board::begin() {
     pinMode(PIN_ADC_CTRL, OUTPUT);
     digitalWrite(PIN_ADC_CTRL, LOW); // Initially inactive
 
+    // PowerSaving variant
+    fem_rxps_gate.begin();
     loRaFEMControl.init();
 
     periph_power.begin();
@@ -32,12 +34,13 @@ void HeltecV4Board::begin() {
     loRaFEMControl.setRxModeEnable();
   }
 
-  void HeltecV4Board::powerOff() {
+  // PowerSaving variant
+  void HeltecV4Board::shutdownPeripherals() {
+    ESP32Board::shutdownPeripherals();
+
     // Turn off PA
     digitalWrite(P_LORA_PA_POWER, LOW);
     rtc_gpio_hold_en((gpio_num_t)P_LORA_PA_POWER);
-
-    ESP32Board::powerOff();
   }
 
   uint16_t HeltecV4Board::getBattMilliVolts()  {
@@ -84,9 +87,25 @@ void HeltecV4Board::attachDynamicPrefs(KeyValueStore* prefs) {
   _prefs->getByKey("fem_rxgain", radio_fem_rxgain, 7);  // get initial values
 
   setLoRaFemLnaEnabled(strcmp(radio_fem_rxgain, "1") == 0);
+  fem_rxps_gate.attachPrefs(prefs); // PowerSaving variant
+
+}
+
+// PowerSaving variant
+void HeltecV4Board::onBeforeLightSleep() {
+  fem_rxps_gate.beforeSleep(loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled());
+}
+
+// PowerSaving variant
+void HeltecV4Board::onAfterLightSleep(bool slept) {
+  fem_rxps_gate.afterSleep(slept);
 }
 
 bool HeltecV4Board::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
+  // PowerSaving variant
+  if (fem_rxps_gate.handleCommand(command, reply, loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled())) {
+    return true;
+  }
   if (strcmp(command, "get radio.fem.rxgain") == 0) {
     if (!loRaFEMControl.isLnaCanControl()) {
       strcpy(reply, "Error: unsupported");

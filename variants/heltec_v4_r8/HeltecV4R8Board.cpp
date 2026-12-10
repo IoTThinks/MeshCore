@@ -6,6 +6,8 @@ void HeltecV4R8Board::begin() {
   periph_power.begin();
   periph_power.claim();  // R8 VEXT also feeds the LoRa antenna boost rail.
 
+  // PowerSaving variant
+  fem_rxps_gate.begin();
   loRaFEMControl.init();
 
 #ifdef PIN_TOUCH_RST
@@ -34,35 +36,26 @@ void HeltecV4R8Board::onBeforeTransmit(void) {
   loRaFEMControl.setTxModeEnable();
 }
 
+// PowerSaving variant
+void HeltecV4R8Board::onBeforeLightSleep() {
+  fem_rxps_gate.beforeSleep(loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled());
+}
+
+// PowerSaving variant
+void HeltecV4R8Board::onAfterLightSleep(bool slept) {
+  fem_rxps_gate.afterSleep(slept);
+}
+
 void HeltecV4R8Board::onAfterTransmit(void) {
   digitalWrite(P_LORA_TX_LED, LOW);
   loRaFEMControl.setRxModeEnable();
 }
 
-void HeltecV4R8Board::enterDeepSleep(uint32_t secs, int pin_wake_btn) {
-  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-
-  rtc_gpio_set_direction((gpio_num_t)P_LORA_DIO_1, RTC_GPIO_MODE_INPUT_ONLY);
-  rtc_gpio_pulldown_en((gpio_num_t)P_LORA_DIO_1);
-
-  rtc_gpio_hold_en((gpio_num_t)P_LORA_NSS);
+// PowerSaving variant
+void HeltecV4R8Board::shutdownPeripherals() {
+  ESP32Board::shutdownPeripherals();
+  
   loRaFEMControl.setRxModeEnableWhenMCUSleep();
-
-  if (pin_wake_btn < 0) {
-    esp_sleep_enable_ext1_wakeup((1L << P_LORA_DIO_1), ESP_EXT1_WAKEUP_ANY_HIGH);
-  } else {
-    esp_sleep_enable_ext1_wakeup((1L << P_LORA_DIO_1) | (1L << pin_wake_btn), ESP_EXT1_WAKEUP_ANY_HIGH);
-  }
-
-  if (secs > 0) {
-    esp_sleep_enable_timer_wakeup(secs * 1000000);
-  }
-
-  esp_deep_sleep_start();
-}
-
-void HeltecV4R8Board::powerOff() {
-  enterDeepSleep(0);
 }
 
 uint16_t HeltecV4R8Board::getBattMilliVolts() {
@@ -106,9 +99,16 @@ void HeltecV4R8Board::attachDynamicPrefs(KeyValueStore* prefs) {
   _prefs->getByKey("fem_rxgain", radio_fem_rxgain, 7);  // get initial values
 
   setLoRaFemLnaEnabled(strcmp(radio_fem_rxgain, "1") == 0);
+  
+  // PowerSaving variant
+  fem_rxps_gate.attachPrefs(prefs);
 }
 
 bool HeltecV4R8Board::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
+  // PowerSaving variant
+  if (fem_rxps_gate.handleCommand(command, reply, loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled())) {
+    return true;
+  }
   if (strcmp(command, "get radio.fem.rxgain") == 0) {
     if (!loRaFEMControl.isLnaCanControl()) {
       strcpy(reply, "Error: unsupported");
@@ -122,14 +122,14 @@ bool HeltecV4R8Board::handleCommand(const char* command, uint32_t sender_timesta
       strcpy(reply, "Error: unsupported");
     } else if (memcmp(&command[21], "on", 2) == 0) {
       if (setLoRaFemLnaEnabled(true)) {
-        if (_prefs) _prefs->setByKey("fem_rxgain", "1");
+        _prefs->setByKey("fem_rxgain", "1");
         strcpy(reply, "OK - LoRa FEM RX gain on");
       } else {
         strcpy(reply, "Error: failed to apply LoRa FEM RX gain");
       }
     } else if (memcmp(&command[21], "off", 3) == 0) {
       if (setLoRaFemLnaEnabled(false)) {
-        if (_prefs) _prefs->setByKey("fem_rxgain", "0");
+        _prefs->setByKey("fem_rxgain", "0");
         strcpy(reply, "OK - LoRa FEM RX gain off");
       } else {
         strcpy(reply, "Error: failed to apply LoRa FEM RX gain");

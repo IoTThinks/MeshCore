@@ -28,10 +28,13 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display(&board.periph_power);
   MomentaryButton user_btn(PIN_USER_BTN, 1000, true);
-  UITask ui_task(&board, &display);
 #endif
 
 bool radio_init() {
+  // PowerSaving variant
+#ifdef ENABLE_FEM_RXPS_GATE
+  board.femRxpsGate().setArmedProbe([] { return radio_driver.getRxPowerSavingStatus().armed; });
+#endif
   fallback_clock.begin();
   rtc_clock.begin(Wire);
 

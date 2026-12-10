@@ -32,7 +32,10 @@ public:
     return "Seeed SenseCAP MeshTracker X1";
   }
 
-  void powerOff() override {
+  // PowerSaving variant
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+
     #ifdef HAS_GPS
         digitalWrite(GPS_VRTC_EN, LOW);
         digitalWrite(GPS_RESET, LOW);
@@ -67,7 +70,5 @@ public:
     #ifdef BUTTON_PIN
     nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLDOWN, NRF_GPIO_PIN_SENSE_HIGH);
     #endif
-
-    sd_power_system_off();
   }
 };

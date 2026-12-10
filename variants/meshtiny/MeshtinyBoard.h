@@ -9,7 +9,7 @@ protected:
   uint8_t btn_prev_state;
 
 public:
-  MeshtinyBoard() : NRF52Board("Meshtiny_OTA") {}
+  MeshtinyBoard() : NRF52Board("Meshtiny OTA") {}
   void begin();
 
 #if defined(P_LORA_TX_LED)
@@ -34,7 +34,9 @@ public:
 
   void reboot() override { NVIC_SystemReset(); }
 
-  void powerOff() override {
+  // PowerSaving variant
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
 
 #ifdef PIN_USER_BTN
     while (digitalRead(PIN_USER_BTN) == LOW) {
@@ -59,8 +61,5 @@ public:
 #ifdef PIN_USER_BTN
     nrf_gpio_cfg_sense_input(g_ADigitalPinMap[PIN_USER_BTN], NRF_GPIO_PIN_PULLUP, NRF_GPIO_PIN_SENSE_LOW);
 #endif
-
-    NRF52Board::powerOff();
   }
-
 };
