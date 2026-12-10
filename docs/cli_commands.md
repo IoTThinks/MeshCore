@@ -324,6 +324,16 @@ Refer to the node's manual for the correct settings to use.
 **Notes:**
 - This controls the external LoRa FEM receive-path LNA where the board supports it.
 - This is separate from `radio.rxgain`, which controls the radio chip receive gain mode.
+- Boards without a controllable LNA answer `Error: unsupported`.
+
+---
+
+#### View or change LoRa FEM LNA gating during RX power saving
+
+- `get radio.fem.rxps` reports the setting, any inactive reason, and the number of successful light sleeps in which the ULP drove the LNA bypass pin.
+- `set radio.fem.rxps on|off` saves the setting. The default is `on`.
+- Supported in room server and non-bridge repeater builds for Heltec V4.3, V4.3 R8, and Wireless Tracker V2. Companion and bridge builds return `Error: unsupported` on these boards.
+- Gating requires the external LNA enabled, radio RX power saving armed, and MCU power saving enabled after the startup delay. The counter resets at boot.
 
 ---
 
@@ -498,7 +508,7 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
-#### View or change this node's power saving flag (Repeater Only)
+#### View or change this node's power saving flag (Repeater, room server, sensor and companion)
 **Usage:**
 - `powersaving`
 - `powersaving on`
@@ -508,9 +518,23 @@ Refer to the node's manual for the correct settings to use.
 - `on`: enable power saving
 - `off`: disable power saving
 
-**Default:** `off`
+**Default:** `on` for fresh installs
 
 **Note:** When enabled, device enters sleep mode between radio transmissions
+
+**Companion:** on ESP32 the flag switches automatic light sleep at once (no reboot). Light sleep stays off on USB-serial, hardware-serial, Ethernet and ESP-NOW builds, and while a WiFi network is configured; those builds still scale the CPU clock (80/40 MHz). ESP32-C6 uses the upstream Arduino 3.x core without power management, so it gets neither. nRF52 companions sleep between events regardless of the flag.
+
+---
+
+#### View or set reboot interval (Repeater and room server)
+**Usage:**
+- `get reboot.interval`
+- `set reboot.interval <hours>`
+
+**Parameters:** 
+- `hours`: 0-255. 0 is disabled
+
+**Default:** `0` (disabled)
 
 ---
 
@@ -593,6 +617,37 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `0.3` (Repeater) - `0.2` (Room Server, Sensor)
 
 **Note:** Same collision-avoidance random window as `txdelay`, but applied to direct (non-flood, routed) traffic. The default is lower because direct packets are addressed to a specific next hop, so far fewer nodes compete to retransmit them.
+
+---
+
+#### View or set the reply path override for the current remote client
+**Usage:**
+- `get outpath`
+- `get outpath path`
+- `set outpath <hop1_hex,hop2_hex,...>`
+- `set outpath path`
+- `set outpath direct`
+- `set outpath clear`
+- `set outpath flood`
+
+**Parameters:**
+- `hopN_hex`: Hop hash, `2`, `4`, or `6` hex characters. All hops must use the same width.
+
+**Notes:**
+- These commands require remote client context (they target the caller's ACL entry).
+- `get outpath path` reports the reciprocal `PAYLOAD_TYPE_PATH` received after
+  the caller's latest flood login without changing the selected output route.
+  Because that packet is asynchronous, an immediate query can report
+  `> path pending`; retry shortly. The observation window expires after one
+  minute, and the captured login path is not automatically selected.
+- `set outpath path` copies that observed path to the selected output route. It
+  returns an error if no path has been received since the caller's latest login.
+- The path hash size is inferred from the hop hash width.
+- A configured hop list replaces the stored direct reply route used for that caller.
+- `direct` sets a zero-hop direct route for a caller reachable without repeaters.
+- `clear` forgets the current direct path, replies `> outpath cleared`, and
+  allows normal path discovery to repopulate it.
+- `flood` forces replies to use flood packets until the client logs in again.
 
 ---
 
@@ -1340,5 +1395,20 @@ Ethernet support is available on RAK4631 boards with a RAK13800 (W5100S) Etherne
 - The Ethernet interface obtains an IP address via DHCP automatically on boot.
 - A TCP server listens on port 23 (default) for CLI connections.
 - Connect with any TCP client (e.g. `nc`, PuTTY) to access the same CLI available over serial.
+
+---
+
+### RX power saving (RXPS)
+
+Repeater, Room Server, Sensor and Companion. SX1262 and LR1110 receive in a duty cycle; LR1121, LR2021 and SX127x stay in continuous RX (`supported=no`).
+
+- `get radio.rxps`: `desired` (saved on/off), `effective` (`armed` or `continuous`), `supported`, `err` (last error), `fail` (arm failures), `level`, `catch` (preamble symbols still caught), `preamble`, `rx`/`sleep` (µs). `erx`/`eslp` appear when the driver changed the periods: LR1110 extends `rx` to meet its timer, and SX1262 adjusts `rx` for its measured post-preamble timer, so they are usually present there.
+- `set radio.rxps off|on|conservative|balanced|max|overdrive|riskyWorkingMax`: `on` = `conservative` = level 3; `balanced` = level 6; `max` = level 8; `overdrive` (9) and `riskyWorkingMax` (10) run outside the datasheet timing rule.
+- `set radio.rxps level <1-10> [preamble <16|32>]`, `set radio.rxps max|overdrive|riskyWorkingMax preamble <16|32>`
+- `set radio.rxps <rx_us> <sleep_us>`: manual periods, 1000–30000000 µs, kept across SF/BW changes.
+
+**Default:** Balanced (level 6, preamble 16) for fresh installs. A saved setting, including `off`, wins.
+
+**Errors:** a profile that does not fit the active SF/BW is rejected, or, after a radio change, leaves the node in continuous RX with `err=-10001` while the saved choice is kept. Other nonzero `err` values come from the radio driver; after three failed arm attempts the node stays in continuous RX until the setting changes. `set radio` takes effect at reboot; until then the windows of the running modulation stay in use.
 
 ---
