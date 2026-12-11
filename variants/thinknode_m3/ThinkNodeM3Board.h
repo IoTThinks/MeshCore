@@ -11,6 +11,7 @@ protected:
 #if NRF52_POWER_MANAGEMENT
   void initiateShutdown(uint8_t reason) override;
 #endif
+  uint8_t btn_prev_state;
 
 public:
   ThinkNodeM3Board() : NRF52Board("THINKNODE_M3_OTA") {}
@@ -30,13 +31,16 @@ public:
     return "Elecrow ThinkNode M3";
   }
 
-  void powerOff() override {
+  // PowerSaving variant
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+
     // turn off all leds, sd_power_system_off will not do this for us
     digitalWrite(PIN_LED_BLUE, !LED_STATE_ON);
     digitalWrite(PIN_LED_GREEN, !LED_STATE_ON);
     digitalWrite(PIN_LED_RED, !LED_STATE_ON);
 
-    // power off board
-    NRF52Board::powerOff();
+    // PowerSaving variant
+    digitalWrite(AHT_POWER, LOW);
   }
 };
