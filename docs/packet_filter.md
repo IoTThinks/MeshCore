@@ -81,6 +81,7 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 | `rssi` | RSSI in dBm | `eq` `neq` `gt` `lt` | May be inaccurate for delayed flood packets |
 | `repeater` | Management payload types | *(no op/value)* | Primary field only; see below |
 | `scope` | Named region (transport scope) | *(no op)* | Case-sensitive name |
+| `nodetype` | Node type in an advert | `eq` `neq` `gt` `lt` | Adverts only; see below |
 
 ---
 
@@ -100,7 +101,7 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 A rule can combine multiple conditions with `and`. All conditions must match for the rule to fire.
 
 ```
-filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and source <hash> ...] [and scope <name>]
+filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and source <id> ...] [and scope <name>]
 ```
 
 **Available AND conditions:**
@@ -108,7 +109,7 @@ filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and sourc
 | AND keyword | Description |
 |---|---|
 | `and <field> <op> <value>` | Scalar field — maximum one per rule |
-| `and source <hash> [...]` | OR-list of 1-byte sender hashes from `payload[1]` |
+| `and source <id> [...]` | OR-list of sender ids: first 1, 2 or 3 bytes of the sender's public key |
 | `and scope <name>` | Named region — packet must belong to this scope |
 
 **Restrictions:**
@@ -116,8 +117,18 @@ filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and sourc
 - The scalar AND field must differ from the primary field
 - `source` and `scope` can be combined freely with any primary field and with each other
 
+**`nodetype` as AND condition:** `nodetype` is a scalar field, so it can be the one scalar AND condition, e.g. `and nodetype eq chat`.
+
 **`source` check coverage:**
-Checks `payload[1]` as src_hash for: `req`, `resp`, `txt`, `anonreq`, `path`. Auto-passes for every other payload type, including `advert`, `ack`, `ctrl`, `grptxt` and `grpdata` (no src_hash in payload).
+
+| Payload type | Sender in packet | Bytes compared |
+|---|---|---|
+| `anonreq` | Full public key (`payload[1..32]`) | All bytes of the id (1–3) |
+| `advert` | Full public key (`payload[0..31]`) | All bytes, **only for 2- and 3-byte ids**. With 1-byte ids adverts auto-pass (unchanged behaviour, so `allow repeater and source 0xNN` still lets every advert through) |
+| `req`, `resp`, `txt`, `path` | 1-byte src_hash (`payload[1]`) | First byte only, whatever the id length |
+| everything else (`ack`, `ctrl`, `grptxt`, `grpdata`, ...) | None | Auto-pass |
+
+The 1-byte src_hash in `req`/`resp`/`txt`/`path` is fixed by the packet format (`PATH_HASH_SIZE = 1`) and does not follow the mesh's 1/2/3-byte path hash setting. A source condition on those types also hits every other node with the same first public-key byte.
 
 ---
 
@@ -148,6 +159,24 @@ filter add allow payload eq grptxt and scope myregion  ← scope as AND conditio
 ```
 
 Only matches scoped packets (`tflood`/`tdirect`). Direct packets (`direct`/`flood`) have no transport scope and auto-pass the scope AND condition.
+
+---
+
+## `nodetype` field
+
+Matches the node type a node announces in its advert: the low nibble of the flags byte, the first byte of the advert's app data (`payload[100]`, after the 32-byte public key, 4-byte timestamp and 64-byte signature). Values follow `ADV_TYPE_*` in `helpers/AdvertDataHelpers.h`.
+
+Only `advert` packets can match. Every other payload type, and an advert with no app data, never matches — also with `neq`. So `nodetype neq repeater` means "adverts from nodes that are not repeaters", not "everything except repeater adverts".
+
+```
+filter add drop nodetype eq chat and hops gt 2   ← drop chat-node adverts from more than 2 hops away
+filter add drop nodetype eq sensor               ← drop all sensor adverts
+filter add allow nodetype eq repeater            ← let repeater adverts through a lockdown
+```
+
+> The filter runs before the repeater handles the packet. A dropped advert is not forwarded **and** not learned by the repeater itself, so those nodes will not show up in its neighbour list.
+
+> `and source` on a `nodetype` rule needs 2- or 3-byte ids, e.g. `filter add drop nodetype eq chat and source 0xA1B2C3`. With 1-byte ids the condition always passes on adverts.
 
 ---
 
@@ -182,6 +211,18 @@ Only matches scoped packets (`tflood`/`tdirect`). Direct packets (`direct`/`floo
 
 Numeric values are also accepted, e.g. `5` or `0x05`.
 
+### `nodetype` values
+
+| Token | Constant | Node |
+|---|---|---|
+| `none` | `ADV_TYPE_NONE` (0) | No type set |
+| `chat` | `ADV_TYPE_CHAT` (1) | Chat node / companion |
+| `repeater` | `ADV_TYPE_REPEATER` (2) | Repeater |
+| `room` | `ADV_TYPE_ROOM` (3) | Room server |
+| `sensor` | `ADV_TYPE_SENSOR` (4) | Sensor |
+
+Numeric values 0–15 are also accepted, for future node types. `filter list` shows types 5–15 as numbers.
+
 ### `path` values
 
 OR-list of hex strings. Hash size is auto-detected from character count:
@@ -211,11 +252,13 @@ filter add drop channel eq 0x81 0x11 0x22
 
 ### `source` values
 
-OR-list of 1-byte hex hashes (sender hash from `payload[1]`). Up to 4 entries.
+OR-list of up to 4 sender ids: the first 1, 2 or 3 bytes of the sender's public key, as hex with or without `0x`. All ids in a rule must be the same length.
 
 ```
 filter add allow repeater and source 0x6D
 filter add allow repeater and source 0xAA 0xBB 0xCC 0xDD
+filter add drop payload eq anonreq and source 0xA1B2C3
+filter add drop payload eq advert and source 0xA1B2C3 0x0F1E2D
 ```
 
 ### `snr` values
@@ -280,6 +323,20 @@ filter add drop payload eq txt and source 0xBB
 
 > `source` cannot single out a sender of group messages: `grptxt`/`grpdata` carry no readable sender hash, so the condition passes for all of them.
 
+### Stop answering a node's anonymous requests (e.g. an observer's hourly neighbour/region scan)
+```
+filter add drop payload eq anonreq and source 0xA1B2C3
+```
+
+`anonreq` carries the sender's full public key, so a 3-byte id singles out one node. The filter runs before the repeater handles the packet, so the repeater does not send its (large) region-list reply. This also blocks logins from that key.
+
+### Block a node's adverts
+```
+filter add drop payload eq advert and source 0xA1B2C3
+```
+
+Use a 2- or 3-byte id: with a 1-byte id the source condition auto-passes on adverts and the rule would drop every advert.
+
 ### Allow a private channel through a lockdown
 ```
 filter add allow channel eq 0xBB
@@ -306,6 +363,11 @@ filter 2 add drop payload eq grptxt
 filter 2 mode drop
 filter 2 list
 filter 2 clear
+```
+
+### Stop distant chat-node adverts but keep repeater adverts
+```
+filter add drop nodetype eq chat and hops gt 3
 ```
 
 ### Combined AND conditions
@@ -335,13 +397,14 @@ Per rule keys:
 | Key | Field |
 |---|---|
 | `act` | Action (0=drop, 1=allow) |
-| `fld` | Field (0=route 1=payload 2=hops 3=pathsize 4=path 5=channel 6=snr 7=rssi 8=repeater 9=scope) |
+| `fld` | Field (0=route 1=payload 2=hops 3=pathsize 4=path 5=channel 6=snr 7=rssi 8=repeater 9=scope 10=nodetype) |
 | `op` | Operator (0=eq 1=neq 2=gt 3=lt) |
 | `val` | Scalar value |
-| `af` / `aop` / `av` | Scalar AND field / operator / value |
+| `af` / `aop` / `av` | Scalar AND field / operator / value (`af` 255 = none) |
 | `ch` / `ch_n` | Channel hashes (4-byte blob) / count |
 | `path` / `pl` / `pn` | Path hashes (12-byte blob) / hash length / count |
-| `src` / `src_n` | Source hashes (4-byte blob) / count |
+| `src` / `src_n` | First byte of each source id (4-byte blob) / count |
+| `srt` / `sl` | Bytes 2–3 of each source id (8-byte blob) / id length (missing or 0 = 1 byte) |
 | `scn` | Scope name (string, max 15 chars, case-sensitive) |
 | `en` / `use` | Enabled / in use (true/false) |
 
@@ -356,7 +419,8 @@ Per rule keys:
 | Maximum scalar AND conditions per rule | 1 |
 | Maximum path hashes per rule | 4 |
 | Maximum channel hashes per rule | 4 |
-| Maximum source hashes per AND condition | 4 |
+| Maximum source ids per AND condition | 4 |
+| Source id size | 1, 2 or 3 bytes — all ids in a rule must be the same size |
 | Path hash size | 1, 2 or 3 bytes — all hashes in a rule must be the same size |
 | Scope name length | Max 15 characters, case-sensitive |
 | `path` / `channel` / `repeater` / `scope` as scalar AND field | Not supported |

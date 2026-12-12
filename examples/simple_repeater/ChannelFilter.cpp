@@ -6,6 +6,7 @@
 
 #include "MyMesh.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -118,10 +119,21 @@ bool ChannelFilter::_loadBinary(FILESYSTEM &fs) {
   FilterProfileSerializer &p = _profiles[0];
   p.setMode((mode_byte <= (uint8_t)FilterMode::DROP) ? (FilterMode)mode_byte : FilterMode::ALLOW);
 
+  // The legacy file holds raw structs without the fields appended after in_use
+  // (source_tail, source_id_len). Read each rule with the old stride and leave
+  // the new fields zeroed (= 1-byte source ids).
+  static const size_t kLegacyRuleSize =
+      (offsetof(FilterRule, source_tail) + alignof(FilterRule) - 1) & ~(alignof(FilterRule) - 1);
   FilterRule *rules = p.getRules();
-  size_t sz = sizeof(FilterRule) * MAX_FILTER_RULES;
-  size_t bytes_read = f.read((uint8_t *)rules, sz);
-  if (bytes_read < sz) memset((uint8_t *)rules + bytes_read, 0, sz - bytes_read);
+  memset(rules, 0, sizeof(FilterRule) * MAX_FILTER_RULES);
+  for (int i = 0; i < MAX_FILTER_RULES; i++) {
+    if (f.read((uint8_t *)&rules[i], kLegacyRuleSize) < kLegacyRuleSize) {
+      memset(&rules[i], 0, sizeof(FilterRule));
+      break;
+    }
+    memset(rules[i].source_tail, 0, sizeof(rules[i].source_tail));
+    rules[i].source_id_len = 0;
+  }
   f.close();
   _active = 0;
   return true;
@@ -152,32 +164,79 @@ bool ChannelFilter::_evalScalar(FilterField field, FilterOp op, int16_t val, con
     return applyOp(op, (int16_t)pkt->_snr, val);
   case FilterField::RSSI:
     return applyOp(op, rssi, val);
+  case FilterField::NODETYPE: {
+    // Adverts only: pub_key(32) + timestamp(4) + signature(64) + app_data.
+    // app_data[0] is the flags byte; low nibble = ADV_TYPE_*.
+    // Non-advert packets and adverts without app_data never match (also for neq).
+    if (pkt->getPayloadType() != PAYLOAD_TYPE_ADVERT) return false;
+    const uint16_t flags_offset = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
+    if (pkt->payload_len <= flags_offset) return false;
+    return applyOp(op, (int16_t)(pkt->payload[flags_offset] & 0x0F), val);
+  }
   default:
     return false;
   }
 }
 
-// Evaluate source AND condition — checks payload[1] as src_hash.
+// Evaluate source AND condition.
 // Returns true if source condition passes (or is not set).
+//
+// Where the sender identity lives, and how much of a source id can be compared:
+//   req/resp/txt/path : payload[1] = 1-byte src_hash   -> first byte only
+//   anonreq           : payload[1..32] = sender pubkey -> full id (1-3 bytes)
+//   advert            : payload[0..31] = sender pubkey -> full id, but only for
+//                       2-3 byte ids; 1-byte ids keep the old auto-true behaviour
+//                       so existing "repeater and source 0xNN" rules still let
+//                       every advert through
+//   everything else   : no sender identity              -> auto-true
 static bool evalSource(const FilterRule &rule, const mesh::Packet *pkt) {
   if (rule.source_hash_count == 0) return true; // no source filter
 
-  uint8_t pt = pkt->getPayloadType();
+  const uint8_t id_len = filterSourceIdLen(rule);
+  const uint8_t *id;
+  uint8_t cmp_len;
 
-  // Source check only applicable where payload[1] is src_hash
-  bool applicable = (pt == PAYLOAD_TYPE_REQ || // req
-                     pt == PAYLOAD_TYPE_RESPONSE || // resp
-                     pt == PAYLOAD_TYPE_TXT_MSG || // txt
-                     pt == PAYLOAD_TYPE_ANON_REQ || // anonreq
-                     pt == PAYLOAD_TYPE_PATH);  // path
-  if (!applicable) return true;    // auto-true for advert/ack/ctrl/etc.
+  switch (pkt->getPayloadType()) {
+  case PAYLOAD_TYPE_REQ:
+  case PAYLOAD_TYPE_RESPONSE:
+  case PAYLOAD_TYPE_TXT_MSG:
+  case PAYLOAD_TYPE_PATH:
+    if (pkt->payload_len < 2) return false;
+    id = &pkt->payload[1];
+    cmp_len = 1;
+    break;
+  case PAYLOAD_TYPE_ANON_REQ:
+    if (pkt->payload_len < 1 + id_len) return false;
+    id = &pkt->payload[1];
+    cmp_len = id_len;
+    break;
+  case PAYLOAD_TYPE_ADVERT:
+    if (id_len < 2) return true; // legacy 1-byte semantics
+    if (pkt->payload_len < id_len) return false;
+    id = &pkt->payload[0];
+    cmp_len = id_len;
+    break;
+  default:
+    return true; // ack/ctrl/grptxt/grpdata/...: no sender identity
+  }
 
-  if (pkt->payload_len < 2) return false;
-  uint8_t src = pkt->payload[1];
   for (uint8_t i = 0; i < rule.source_hash_count; i++) {
-    if (rule.source_hashes[i] == src) return true;
+    if (rule.source_hashes[i] != id[0]) continue;
+    if (cmp_len == 1 || memcmp(rule.source_tail[i], &id[1], cmp_len - 1) == 0) return true;
   }
   return false;
+}
+
+// Append " 0xNN[NN[NN]]" for each source id. Returns new pos.
+static int formatSourceIds(const FilterRule &rule, char *out, int pos, int outlen) {
+  const uint8_t id_len = filterSourceIdLen(rule);
+  for (uint8_t i = 0; i < rule.source_hash_count && pos < outlen - (3 + id_len * 2); i++) {
+    pos += snprintf(out + pos, outlen - pos, " 0x%02X", rule.source_hashes[i]);
+    for (uint8_t b = 0; b + 1 < id_len; b++) {
+      pos += snprintf(out + pos, outlen - pos, "%02X", rule.source_tail[i][b]);
+    }
+  }
+  return pos;
 }
 
 // Evaluate scope AND condition — checks packet's region against named region.
@@ -323,6 +382,8 @@ static const char *fieldStr(FilterField f) {
     return "repeater";
   case FilterField::SCOPE:
     return "scope";
+  case FilterField::NODETYPE:
+    return "nodetype";
   default:
     return "?";
   }
@@ -391,6 +452,25 @@ static const char *payloadTypeValueStr(int16_t v) {
   }
 }
 
+static const char *nodeTypeValueStr(int16_t v, char *buf, int buflen) {
+  switch (v) {
+  case 0:
+    return "none";
+  case 1:
+    return "chat";
+  case 2:
+    return "repeater";
+  case 3:
+    return "room";
+  case 4:
+    return "sensor";
+  default:
+    // Unnamed (future) node types are shown numerically so they round-trip through the parser
+    snprintf(buf, buflen, "%d", (int)v);
+    return buf;
+  }
+}
+
 void ChannelFilter::formatRuleValue(const FilterRule &rule, char *out, int outlen) {
   if (outlen <= 0) return;
   if (rule.field == FilterField::PATH) {
@@ -406,6 +486,9 @@ void ChannelFilter::formatRuleValue(const FilterRule &rule, char *out, int outle
     snprintf(out, outlen, "%s", routeValueStr(rule.value));
   } else if (rule.field == FilterField::TYPE) {
     snprintf(out, outlen, "%s", payloadTypeValueStr(rule.value));
+  } else if (rule.field == FilterField::NODETYPE) {
+    char num[8];
+    snprintf(out, outlen, "%s", nodeTypeValueStr(rule.value, num, (int)sizeof(num)));
   } else if (rule.field == FilterField::CHANNEL) {
     int pos = 0;
     for (uint8_t i = 0; i < rule.channel_hash_count && pos < outlen - 1; i++) {
@@ -417,9 +500,7 @@ void ChannelFilter::formatRuleValue(const FilterRule &rule, char *out, int outle
     // Show source hashes if present
     if (rule.source_hash_count > 0) {
       int pos = snprintf(out, outlen, "src");
-      for (uint8_t i = 0; i < rule.source_hash_count && pos < outlen - 5; i++) {
-        pos += snprintf(out + pos, outlen - pos, " 0x%02X", rule.source_hashes[i]);
-      }
+      formatSourceIds(rule, out, pos, outlen);
     } else {
       out[0] = '\0';
     }
@@ -445,6 +526,9 @@ static int formatRuleLine(const FilterRule &rule, uint8_t idx, char *buf, int bu
       snprintf(and_val_buf, sizeof(and_val_buf), "%s", routeValueStr(rule.and_value));
     } else if (af == FilterField::TYPE) {
       snprintf(and_val_buf, sizeof(and_val_buf), "%s", payloadTypeValueStr(rule.and_value));
+    } else if (af == FilterField::NODETYPE) {
+      char num[8];
+      snprintf(and_val_buf, sizeof(and_val_buf), "%s", nodeTypeValueStr(rule.and_value, num, (int)sizeof(num)));
     } else if (af == FilterField::CHANNEL) {
       snprintf(and_val_buf, sizeof(and_val_buf), "0x%02X", (uint8_t)rule.and_value);
     } else if (af == FilterField::SNR) {
@@ -456,12 +540,10 @@ static int formatRuleLine(const FilterRule &rule, uint8_t idx, char *buf, int bu
   }
 
   // Build source AND suffix
-  char src_buf[32] = "";
+  char src_buf[56] = ""; // " and source" + 4 x " 0xNNNNNN"
   if (rule.source_hash_count > 0) {
     int pos = snprintf(src_buf, sizeof(src_buf), " and source");
-    for (uint8_t i = 0; i < rule.source_hash_count && pos < (int)sizeof(src_buf) - 5; i++) {
-      pos += snprintf(src_buf + pos, sizeof(src_buf) - pos, " 0x%02X", rule.source_hashes[i]);
-    }
+    formatSourceIds(rule, src_buf, pos, (int)sizeof(src_buf));
   }
 
   // Build scope AND suffix

@@ -57,9 +57,12 @@ protected:
         def("path", _rule->path_hashes, MAX_PATH_HASHES_PER_RULE * MAX_PATH_HASH_SIZE);
         def("pl",   _rule->path_hash_len);
         def("pn",   _rule->path_hash_count);
-        // REPEATER field: source OR-list
+        // Source OR-list (first byte of each id)
         def("src",  _rule->source_hashes, MAX_SOURCE_HASHES);
         def("src_n",_rule->source_hash_count);
+        // Multi-byte source ids: bytes 2..3 per id + id length (absent in old files -> 1 byte)
+        def("srt",  _rule->source_tail, MAX_SOURCE_HASHES * (MAX_SOURCE_ID_SIZE - 1));
+        def("sl",   _rule->source_id_len);
         // SCOPE field: region name
         def("scn",  _rule->scope_name, MAX_SCOPE_NAME_LEN);
         def("en",   _rule->enabled);
