@@ -332,8 +332,8 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
             <div class="extra">
               <label class="check"><input type="checkbox" id="x-src"> And only from specific senders</label>
               <div class="body" id="x-src-body">
-                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D or 6D A1 F0">
-                <p class="hint">Up to 4 one-byte sender hashes (2 hex characters), separated by spaces. Only checked on packet types that carry a sender (req, resp, txt, anonreq, path). All other packet types, such as group messages, adverts and acks, pass this condition.</p>
+                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D A1 F0 or A1B2C3">
+                <p class="hint">Up to 4 senders, separated by spaces: the first 1, 2 or 3 bytes of the sender's public key (2, 4 or 6 hex characters, all the same size). anonreq is compared on all the bytes you give, adverts too when you give 2 or 3 bytes. req, resp, txt and path only carry 1 byte of the sender, so only the first byte is compared there. All other packet types, such as group messages and acks, pass this condition.</p>
               </div>
             </div>
 
@@ -446,6 +446,8 @@ const PAYLOAD_OPTS = [
   ['resp', 'Response (resp)', 1], ['anonreq', 'Anonymous request / login', 7], ['path', 'Path packet', 8],
   ['trace', 'Trace', 9], ['multi', 'Multipart', 10], ['ctrl', 'Control / discovery', 11], ['raw', 'Raw / custom', 15]
 ];
+const NODETYPE_OPTS = [['chat', 'Chat node (companion)', 1], ['repeater', 'Repeater', 2], ['room', 'Room server', 3],
+  ['sensor', 'Sensor', 4], ['none', 'None / unknown', 0]];
 const FIELDS = {
   payload:  { label: 'Packet type', kind: 'select', ops: ALL_OPS, opts: PAYLOAD_OPTS,
               help: 'What kind of packet it is, for example group messages on a channel or adverts.' },
@@ -466,10 +468,12 @@ const FIELDS = {
   repeater: { label: 'Management traffic', kind: 'none', ops: [],
               help: 'All traffic needed to manage the repeater: advert, txt, req, resp, ack, anonreq, path and ctrl. Typically used as "Allow" when the default is "Drop".' },
   scope:    { label: 'Scope / region', kind: 'scope', ops: [],
-              help: 'Packets sent in a specific scope (region). The name must exist on the repeater.' }
+              help: 'Packets sent in a specific scope (region). The name must exist on the repeater.' },
+  nodetype: { label: 'Advert node type', kind: 'select', ops: ['eq', 'neq'], opts: NODETYPE_OPTS,
+              help: 'What kind of node sent the advert: chat node, repeater, room server or sensor. Only adverts match. Other packets never do, also with "is not".' }
 };
-const FIELD_ORDER = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'channel', 'path', 'repeater', 'scope'];
-const AND_FIELDS = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi'];
+const FIELD_ORDER = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'channel', 'path', 'nodetype', 'repeater', 'scope'];
+const AND_FIELDS = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'nodetype'];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -494,7 +498,22 @@ function checkPath(s) {
   if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All hashes in a rule must be the same size (e.g. all 2 characters).' };
   return { list: out };
 }
-// channel/source: 1 byte each, max 4 → 0xNN
+// source: 1, 2 or 3 bytes each (all the same size), max 4 → 0xNN / 0xNNNN / 0xNNNNNN
+function checkSenders(s) {
+  const toks = splitList(s);
+  if (!toks.length) return { err: 'Enter at least one sender, e.g. 6D or A1B2C3.' };
+  if (toks.length > MAX_LIST) return { err: `At most ${MAX_LIST} senders per rule (you have ${toks.length}).` };
+  const out = [];
+  for (const t of toks) {
+    const h = t.replace(/^0x/i, '');
+    if (!/^[0-9a-f]+$/i.test(h) || ![2, 4, 6].includes(h.length))
+      return { err: `"${t}" is not a valid sender. Use 2, 4 or 6 hex characters (1, 2 or 3 bytes of the public key), e.g. 6D or A1B2C3.` };
+    out.push('0x' + h.toUpperCase());
+  }
+  if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All senders in a rule must be the same size (e.g. all 6 characters).' };
+  return { list: out };
+}
+// channel: 1 byte each, max 4 → 0xNN
 function checkBytes(s, what) {
   const toks = splitList(s);
   if (!toks.length) return { err: `Enter at least one ${what}, e.g. 6D.` };
@@ -546,7 +565,7 @@ function validate(r) {
     else if (r.and.field === r.field) errors.push('The extra condition must use a different field than the rule itself.');
     else { const e = checkScalar(r.and.field, r.and.op, r.and.value); if (e) errors.push('Extra condition: ' + e); }
   }
-  if (r.source) { const c = checkBytes(r.source.join(' '), 'sender'); if (c.err) errors.push(c.err); }
+  if (r.source) { const c = checkSenders(r.source.join(' ')); if (c.err) errors.push(c.err); }
   if (r.andScope != null) {
     if (r.field === 'scope') errors.push('The rule already uses scope. Remove "only in a specific scope".');
     else { const c = checkScope(r.andScope); if (c.err) errors.push(c.err); }
@@ -557,11 +576,28 @@ function validate(r) {
   if (r.field === 'channel' && r.and && r.and.field === 'payload' && !['grptxt', 'grpdata'].includes(r.and.value) && r.and.op === 'eq')
     warns.push('Channel rules only match group messages and group data, so this combination never matches.');
   if (r.field === 'scope') warns.push('Only matches packets sent with a scope (tflood/tdirect).');
+  const usesNodetype = r.field === 'nodetype' || (r.and && r.and.field === 'nodetype');
+  if (usesNodetype) {
+    const pay = r.field === 'payload' ? r : (r.and && r.and.field === 'payload' ? r.and : null);
+    if (pay && ((pay.op === 'eq' && pay.value !== 'advert') || (pay.op === 'neq' && pay.value === 'advert')))
+      warns.push('Node type only matches adverts, so this combination never matches.');
+    warns.push('Node type needs repeater firmware with nodetype support. Older firmware answers "unknown field".');
+    if (r.action === 'drop') warns.push('A dropped advert is neither forwarded nor learned by this repeater, so these nodes will not appear in its neighbour list.');
+  }
   if (r.source) {
-    // Sender is only checked on these types; on every other type the condition passes
-    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'];
+    // Sender is only checked on these types; on every other type the condition passes.
+    // Adverts carry the full public key, but are only checked with 2- or 3-byte senders.
+    const multi = r.source.length > 0 && r.source[0].length > 4;
+    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'].concat(multi ? ['advert'] : []);
+    const oneByteOnly = ['req', 'resp', 'txt', 'path'];
+    if (multi) {
+      const pv = r.field === 'payload' && r.op === 'eq' ? r.value : (r.and && r.and.field === 'payload' && r.and.op === 'eq' ? r.and.value : null);
+      if (pv && oneByteOnly.includes(pv))
+        warns.push(`Packets of type "${valueText('payload', pv)}" only carry the first byte of the sender, so only that byte is compared. Other nodes with the same first byte are hit too.`);
+    }
     let fixed = null;
     if (r.field === 'channel') fixed = 'group message / group data';
+    else if (usesNodetype && !multi) fixed = 'advert';
     else if (r.field === 'payload' && r.op === 'eq' && !withSender.includes(r.value)) fixed = valueText('payload', r.value);
     else if (r.and && r.and.field === 'payload' && r.and.op === 'eq' && !withSender.includes(r.and.value)) fixed = valueText('payload', r.and.value);
     if (fixed) warns.push(`The sender condition does nothing here: packets of type "${fixed}" carry no readable sender, so the rule hits them from every sender.`);
@@ -708,7 +744,7 @@ function readEditor() {
     const af = $('a-field').value, afk = FIELDS[af].kind;
     r.and = { field: af, op: $('a-op').value, value: afk === 'select' ? $('a-vsel').value : String($('a-vnum').value).trim() };
   }
-  if ($('x-src').checked) { const c = checkBytes($('s-list').value, 'sender'); r.source = c.list || splitList($('s-list').value); }
+  if ($('x-src').checked) { const c = checkSenders($('s-list').value); r.source = c.list || splitList($('s-list').value); }
   if ($('x-scope').checked && field !== 'scope') r.andScope = $('sc-name').value.trim();
   return r;
 }
@@ -906,6 +942,12 @@ function payloadToken(t) {
   if (/^(0x[0-9a-f]+|\d+)$/i.test(t)) { const n = parseInt(t, lt.startsWith('0x') ? 16 : 10); const o = PAYLOAD_OPTS.find((x) => x[2] === n); if (o) return o[0]; }
   return lt;
 }
+function nodetypeToken(t) {
+  const lt = t.toLowerCase();
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(t)) { const n = parseInt(t, lt.startsWith('0x') ? 16 : 10); const o = NODETYPE_OPTS.find((x) => x[2] === n); if (o) return o[0]; }
+  return lt;
+}
+const valueToken = (field, t) => field === 'payload' ? payloadToken(t) : field === 'nodetype' ? nodetypeToken(t) : t.toLowerCase();
 function parseAdd(raw) {
   const t = raw, low = raw.map((x) => x.toLowerCase());
   let i = 0;
@@ -920,16 +962,16 @@ function parseAdd(raw) {
     r.op = low[i++] || '';
     if (k === 'pathlist') { const c = checkPath(takeList().join(' ')); if (c.err) throw c.err; r.list = c.list; }
     else if (k === 'bytelist') { const c = checkBytes(takeList().join(' '), 'channel'); if (c.err) throw c.err; r.list = c.list; }
-    else r.value = r.field === 'payload' ? payloadToken(t[i++] || '') : low[i++] || '';
+    else r.value = valueToken(r.field, t[i++] || '');
   }
   while (i < t.length) {
     if (low[i] !== 'and') throw `unexpected "${t[i]}"`;
     i++;
     const kw = low[i++];
-    if (kw === 'source') { const c = checkBytes(takeList().join(' '), 'sender'); if (c.err) throw c.err; r.source = c.list; }
+    if (kw === 'source') { const c = checkSenders(takeList().join(' ')); if (c.err) throw c.err; r.source = c.list; }
     else if (kw === 'scope') { r.andScope = t[i++] || ''; }
     else { if (r.and) throw 'only one extra condition is allowed';
-      const af = kw, op = low[i++] || ''; const v = af === 'payload' ? payloadToken(t[i++] || '') : low[i++] || '';
+      const af = kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
       r.and = { field: af, op, value: v }; }
   }
   const v = validate(r);
