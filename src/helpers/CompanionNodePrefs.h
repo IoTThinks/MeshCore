@@ -43,6 +43,10 @@ public:
   uint8_t gps_guard = 1;         // GPS_GUARD on/off
   uint8_t autoadd_config = 0;    // bitmask for auto-add contacts config
   uint8_t rx_boosted_gain = 0; // SX126x RX boosted gain mode (0=power saving, 1=boosted)
+
+  // PowerSaving variant
+  RxPowerSavingConfig rxps;
+
   uint8_t radio_fem_rxgain = 0; // external LoRa FEM RX gain (LNA)
   uint8_t radio_fem_txgain = 0; // external LoRa FEM TX gain (low by default)
   uint8_t _client_repeat = 0;  // DEPRECATED -> use repeat.disable_fwd
@@ -53,8 +57,12 @@ public:
   uint8_t agc_reset_interval = 0;  // secs / 4
   char default_scope_name[31];
   uint8_t default_scope_key[16];
-  float tz_offset = 0;
+  int8_t tz_offset = 0;
   float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
+
+  // PowerSaving variant
+  uint8_t powersaving_enabled = 0; // boolean
+
 #ifdef ENABLE_WIFI_INTERFACE
   #ifndef WIFI_SSID
     #define WIFI_SSID ""
@@ -121,9 +129,19 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+
+      // PowerSaving variant
+      def("rxps_en", _parent->rxps.enabled);
+      def("rxps_rx_us", _parent->rxps.rx_us);
+      def("rxps_sleep_us", _parent->rxps.sleep_us);
+      def("rxps_level", _parent->rxps.level);
+      def("rxps_preamble", _parent->rxps.preamble);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
+
+    // PowerSaving variant
+    RxPowerSavingConfig* getRxPowerSavingConfig() override { return &_parent->rxps; }
 
     // CommonRadioPrefs interface
     float getFreq() const override { return _parent->freq; }
@@ -241,6 +259,18 @@ private:
   };
   CompanionPrefs companion;
 
+  // PowerSaving variant
+  class PowerPrefs : public ConfigSerializer {  // same keys as CommonCLI
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      def("pwr_sav_en", _parent->powersaving_enabled);
+    }
+  public:
+    PowerPrefs(NodePrefs* parent) : _parent(parent) { }
+  };
+  PowerPrefs power;
+
   DynamicConfigSerializer custom;
 
 #ifdef ENABLE_WIFI_INTERFACE
@@ -291,6 +321,10 @@ protected:
     def("gps", gps);
     def("repeat", repeat);
     def("comp", companion);
+
+    // PowerSaving variant
+    def("power", power);
+
     def("custom", custom);
 #ifdef ENABLE_WIFI_INTERFACE
     def("wifi", wifi);
@@ -300,7 +334,8 @@ protected:
 #endif
   }
 public:
-  NodePrefs() : radio(this), gps(this), companion(this), custom(&radio)
+  // PowerSaving variant
+  NodePrefs() : radio(this), gps(this), companion(this), power(this), custom(&radio)
 #ifdef ENABLE_WIFI_INTERFACE
     , wifi(this)
 #endif
@@ -318,8 +353,12 @@ public:
 
   CommonRadioPrefs* getRadioPrefs() { return &radio; }
   CommonGpsPrefs* getGpsPrefs() { return &gps; }
+
+  // PowerSaving variant
+  const CommonRadioPrefs* getRadioPrefs() const { return &radio; }
+
   KeyValueStore* getCustom() { return &custom; }
 
-  bool isDirty() const override { return ConfigSerializer::isDirty() || radio.isDirty() || gps.isDirty() || custom.isDirty(); }
-  void clearDirty() override { ConfigSerializer::clearDirty(); radio.clearDirty(); gps.clearDirty(); custom.clearDirty(); }
+  bool isDirty() const override { return ConfigSerializer::isDirty() || radio.isDirty() || custom.isDirty(); }
+  void clearDirty() override { ConfigSerializer::clearDirty(); radio.clearDirty(); custom.clearDirty(); }
 };

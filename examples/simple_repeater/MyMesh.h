@@ -38,6 +38,13 @@
 #include <helpers/RoutingPolicy.h>
 #include "RateLimiter.h"
 
+// PowerSaving variant
+// Packet filter engine: -D PACKET_FILTER=1 to enable, -D PACKET_FILTER=0 (or undefined) to leave it out
+#if PACKET_FILTER
+  #include "ChannelFilter.h"
+#endif
+#include "helpers/PowerSaving.h"
+
 #ifdef WITH_BRIDGE
 extern AbstractBridge* bridge;
 #endif
@@ -106,11 +113,23 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
+
+  // PowerSaving variant
+  // Battery-controlled forwarding state
+  bool batt_fwd_suspended;
+  uint8_t batt_fwd_count;            // consecutive readings past the active threshold
+  unsigned long next_batt_check;
+
   float pending_freq;
   float pending_bw;
   uint8_t pending_sf;
   uint8_t pending_cr;
   int  matching_peer_indexes[MAX_CLIENTS];
+
+  // PowerSaving variant
+#if PACKET_FILTER
+  ChannelFilter _filter;   // packet filter rules (two profiles), persisted in /filter_rules.json
+#endif
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
 #elif defined(WITH_ESPNOW_BRIDGE)
@@ -129,6 +148,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   File openAppend(const char* fname);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
   bool telemHasChanged(ClientInfo* c);
+
+  // PowerSaving variant
+  bool isBattFwdEnabled() const { return _prefs.batt_fwd_suspend_mv > 0 && _prefs.batt_fwd_resume_mv > _prefs.batt_fwd_suspend_mv; }
+  bool isForwardDisabled() const { return _prefs.disable_fwd || batt_fwd_suspended; }
+  void checkBattForwarding();
+  void handleBatteryCmd(const char* args, char* reply);
 
 protected:
   float getAirtimeBudgetFactor() const override {
@@ -183,7 +208,8 @@ protected:
   bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onControlDataRecv(mesh::Packet* packet) override;
 
-  void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
+  // PowerSaving variant
+  bool sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
@@ -236,7 +262,8 @@ public:
   void saveIdentity(const mesh::LocalIdentity& new_id) override;
   void clearStats() override;
 
-  void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
+  // PowerSaving variant
+  void handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char* command, char* reply);
   void loop();
 
 #if defined(WITH_BRIDGE)

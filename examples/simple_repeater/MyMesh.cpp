@@ -1,4 +1,8 @@
 #include "MyMesh.h"
+
+// PowerSaving variant
+#include <helpers/ClientPathObservation.h>
+
 #include <algorithm>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
@@ -52,6 +56,9 @@
 #endif
 
 #define FIRMWARE_VER_LEVEL       2
+
+// PowerSaving variant
+static constexpr uint32_t LOGIN_PATH_OBSERVATION_TIMEOUT_MS = 60000UL;
 
 #define REQ_TYPE_GET_STATUS         0x01 // same as _GET_STATS
 #define REQ_TYPE_KEEP_ALIVE         0x02
@@ -152,6 +159,11 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
     client->out_path_len = OUT_PATH_UNKNOWN;  // need to rediscover out_path
   }
 
+  // PowerSaving variant
+  // A flood login arms observation only after its PATH reply is successfully
+  // queued below. Clear any result from an earlier login in either case.
+  mesh::clearObservedClientPath(*client, OUT_PATH_UNKNOWN);
+
   uint32_t now = getRTCClock()->getCurrentTimeUnique();
   memcpy(reply_data, &now, 4);   // response packets always prefixed with timestamp
   reply_data[4] = RESP_SERVER_LOGIN_OK;
@@ -219,7 +231,8 @@ uint8_t MyMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t sender
 #elif WITH_ESPNOW_BRIDGE
     reply_data[8] |= 0x03;  // is bridge, type ESP-NOW
 #endif
-    if (_prefs.disable_fwd) {   // is this repeater currently disabled
+    // PowerSaving variant
+    if (isForwardDisabled()) {   // is this repeater currently disabled (manually or by low battery)
       reply_data[8] |= 0x80;  // is disabled
     }
     // TODO:  add some kind of moving-window utilisation metric, so can query 'how busy' is this repeater
@@ -538,11 +551,15 @@ bool MyMesh::isLooped(const mesh::Packet* packet, const uint8_t max_counters[]) 
   return n >= max_counters[hash_size];
 }
 
-void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size) {
+// PowerSaving variant
+bool MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size) {
   TransportKey req_scope;
   bool is_wildcard = recv_pkt_region != NULL && recv_pkt_region->isWildcard();
   bool req_scope_known = recv_pkt_region != NULL && !is_wildcard
                       && region_map.getTransportKeysFor(*recv_pkt_region, &req_scope, 1) > 0;
+
+ // PowerSaving variant
+  const int queued_before = _mgr->getOutboundTotal();
 
   switch (mesh::chooseReplyScope(req_scope_known, is_wildcard, !default_scope.isNull())) {
     case mesh::REPLY_SCOPE_REQUEST:
@@ -557,10 +574,20 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
       sendFlood(packet, delay_millis, path_hash_size);  // send un-scoped
       break;
   }
+
+  // PowerSaving variant
+  // This older branch's send APIs return void. Queue handling is synchronous,
+  // so a count increase confirms that the packet was accepted rather than
+  // released because the queue was full or the packet was invalid.
+  return _mgr->getOutboundTotal() > queued_before;
 }
 
 bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   if (_prefs.disable_fwd) return false;
+
+  // PowerSaving variant
+  if (batt_fwd_suspended) return false;   // suspended due to low battery
+
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
     return false;
@@ -693,6 +720,16 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
   } else {
     recv_pkt_region = NULL;
   }
+
+  // PowerSaving variant
+#if PACKET_FILTER
+  // Run packet through the filter engine (region_map is needed for scope rules)
+  if (_filter.evaluate(pkt, (int16_t)_radio->getLastRSSI(), &region_map)) {
+    MESH_DEBUG_PRINTLN("*** FILTER: packet dropped ***");
+    return ACTION_RELEASE;
+  }
+#endif
+
   return Mesh::onRecvPacket(pkt);
 }
 
@@ -731,7 +768,17 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the response
       mesh::Packet* path = createPathReturn(sender, secret, packet->path, packet->path_len,
                                             PAYLOAD_TYPE_RESPONSE, reply_data, reply_len);
-      if (path) sendFloodReply(path, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+
+      // PowerSaving variant
+      if (path) {
+        const bool login_path_sent = sendFloodReply(
+            path, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+        if (client != NULL && login_path_sent) {
+          mesh::beginObservedClientPath(
+              *client, OUT_PATH_UNKNOWN,
+              futureMillis(LOGIN_PATH_OBSERVATION_TIMEOUT_MS));
+        }
+      }
       return;
     }
 
@@ -817,7 +864,8 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         mesh::Packet *reply =
             createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, reply_len);
         if (reply) {
-          if (client->out_path_len != OUT_PATH_UNKNOWN) { // we have an out_path, so send DIRECT
+          // PowerSaving variant
+          if (mesh::Packet::isValidPathLen(client->out_path_len)) { // we have an out_path, so send DIRECT
             sendDirect(reply, client->out_path, client->out_path_len, SERVER_RESPONSE_DELAY);
           } else {
             sendFloodReply(reply, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
@@ -855,10 +903,11 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
 
         mesh::Packet *ack = createAck(ack_hash);
         if (ack) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
-            sendFloodReply(ack, TXT_ACK_DELAY, packet->getPathHashSize());
-          } else {
+          // PowerSaving variant
+          if (mesh::Packet::isValidPathLen(client->out_path_len)) {
             sendDirect(ack, client->out_path, client->out_path_len, TXT_ACK_DELAY);
+          } else {
+            sendFloodReply(ack, TXT_ACK_DELAY, packet->getPathHashSize());
           }
         }
       }
@@ -870,7 +919,8 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       if (is_retry) {
         *reply = 0;
       } else {
-        handleCommand(sender_timestamp, command, reply);
+        // PowerSaving variant
+        handleCommand(sender_timestamp, client, command, reply);
       }
       int text_len = strlen(reply);
       if (text_len > 0) {
@@ -885,10 +935,12 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
 
         auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
         if (reply) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
-            sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
-          } else {
+          // PowerSaving variant
+          if (mesh::Packet::isValidPathLen(client->out_path_len)) {
             sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
+          } else {
+            // PowerSaving variant
+            sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
           }
         }
       }
@@ -907,8 +959,21 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
     MESH_DEBUG_PRINTLN("PATH to client, path_len=%d", (uint32_t)path_len);
     auto client = acl.getClientByIdx(i);
 
+    // PowerSaving variant
+    // A flood login's reciprocal PATH is direct and has no embedded payload
+    // (decoded as the reserved 0x0F extra type). Retain that one independently
+    // so it can be inspected or explicitly selected by the outpath CLI.
+    const bool captured_login_path = packet->isRouteDirect()
+        && extra_type == 0x0F
+        && mesh::captureObservedClientPath(
+            *client, path, path_len, futureMillis(0));
+
+    // PowerSaving variant
     // store a copy of path, for sendDirect()
-    client->out_path_len = mesh::Packet::copyPath(client->out_path, path, path_len);
+    if (!captured_login_path
+        && client->out_path_len != OUT_PATH_FORCE_FLOOD) {
+      client->out_path_len = mesh::Packet::copyPath(client->out_path, path, path_len);
+    }
     client->last_activity = getRTCClock()->getCurrentTime();
   } else {
     MESH_DEBUG_PRINTLN("onPeerPathRecv: invalid peer idx: %d", i);
@@ -923,8 +988,9 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 
 void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   uint8_t type = packet->payload[0] & 0xF0;    // just test upper 4 bits
+  // PowerSaving variant
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
-      && !_prefs.disable_fwd && discover_limiter.allow(rtc_clock.getCurrentTime())
+      && !isForwardDisabled() && discover_limiter.allow(rtc_clock.getCurrentTime())
       && !isHiddenNode()   // this node wishes to NOT be discoverable
   ) {
     int i = 1;
@@ -1015,6 +1081,12 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   dirty_contacts_expiry = 0;
   last_read_time = 0;
   set_radio_at = revert_radio_at = 0;
+
+  // PowerSaving variant
+  batt_fwd_suspended = false;
+  batt_fwd_count = 0;
+  next_batt_check = 0;
+
   _logging = false;
   region_load_active = false;
   recv_pkt_region = NULL;
@@ -1069,13 +1141,25 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   _prefs.rx_boosted_gain = 1; // enabled by default;
 #endif
 #endif
-  _prefs.radio_fem_rxgain = 1;
+  _prefs.radio_fem_rxgain = 0; // PowerSaving variant
   _prefs.radio_fem_txgain = 0;
 
   pending_discover_tag = 0;
   pending_discover_until = 0;
 
   memset(default_scope.key, 0, sizeof(default_scope.key));
+
+  // PowerSaving variant
+  // PowerSaving defaults
+  _prefs.powersaving_enabled = 1;
+
+  // RXPS defaults - Balanced profile
+  _prefs.rxps.enabled = 1;
+  _prefs.rxps.level = 6;
+  _prefs.rxps.preamble = 16;
+
+  // FEM RXPS defaults
+  _prefs.radio_fem_rxps = 1;
 }
 
 void MyMesh::begin(FILESYSTEM *fs) {
@@ -1086,6 +1170,11 @@ void MyMesh::begin(FILESYSTEM *fs) {
   acl.load(_fs, self_id);
   // TODO: key_store.begin();
   region_map.load(_fs);
+
+  // PowerSaving variant
+#if PACKET_FILTER
+  _filter.load(*_fs);   // packet filter rules
+#endif
 
   // establish default-scope
   {
@@ -1114,6 +1203,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #endif
 
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+  // PowerSaving variant
+  _prefs.getRadioPrefs()->applyRxPowerSaving(_prefs.sf, _prefs.bw);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
 
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
@@ -1331,7 +1422,112 @@ void MyMesh::clearStats() {
   ((SimpleMeshTables *)getTables())->resetStats();
 }
 
-void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
+// PowerSaving variant
+static char* trimSpaces(char* s) {
+  while (*s == ' ') s++;
+  char* end = s + strlen(s);
+  while (end > s && end[-1] == ' ') end--;
+  *end = 0;
+  return s;
+}
+
+// PowerSaving variant
+static bool parsePathCommand(char* raw, uint8_t* out_path, uint8_t& out_path_len, const char*& err) {
+  if (raw == NULL || out_path == NULL) {
+    err = "Err - bad params";
+    return false;
+  }
+
+  char* spec = trimSpaces(raw);
+  if (*spec == 0) {
+    err = "Err - missing path";
+    return false;
+  }
+  if (strcmp(spec, "clear") == 0 || strcmp(spec, "-") == 0 || strcmp(spec, "none") == 0) {
+    out_path_len = OUT_PATH_UNKNOWN;
+    return true;
+  }
+  if (strcmp(spec, "flood") == 0) {
+    out_path_len = OUT_PATH_FORCE_FLOOD;
+    return true;
+  }
+  if (strcmp(spec, "direct") == 0) {
+    out_path_len = 0;
+    return true;
+  }
+
+  uint8_t hash_size = 0;
+  uint8_t hop_count = 0;
+  char* token = spec;
+  while (token && *token) {
+    char* comma = strchr(token, ',');
+    if (comma) *comma = 0;
+    token = trimSpaces(token);
+
+    int hex_len = strlen(token);
+    if (!(hex_len == 2 || hex_len == 4 || hex_len == 6)) {
+      err = "Err - bad params";
+      return false;
+    }
+
+    uint8_t hop_hash_size = (uint8_t)(hex_len / 2);
+    if (hash_size == 0) {
+      hash_size = hop_hash_size;
+    } else if (hash_size != hop_hash_size) {
+      err = "Err - bad params";
+      return false;
+    }
+
+    if (hop_count >= 63 || (hop_count + 1) * hash_size > MAX_PATH_SIZE) {
+      err = "Err - bad params";
+      return false;
+    }
+    if (!mesh::Utils::fromHex(&out_path[hop_count * hash_size], hash_size, token)) {
+      err = "Err - bad hex";
+      return false;
+    }
+
+    hop_count++;
+    token = comma ? comma + 1 : NULL;
+  }
+
+  if (hash_size == 0 || hop_count == 0) {
+    err = "Err - missing path";
+    return false;
+  }
+  out_path_len = ((hash_size - 1) << 6) | (hop_count & 63);
+  return true;
+}
+
+// PowerSaving variant
+static void formatPathReply(const uint8_t* path, uint8_t path_len, char* out, size_t out_len) {
+  if (path_len == OUT_PATH_FORCE_FLOOD) {
+    snprintf(out, out_len, "> flood");
+    return;
+  }
+  if (path_len == OUT_PATH_UNKNOWN) {
+    snprintf(out, out_len, "> unknown");
+    return;
+  }
+  if (!mesh::Packet::isValidPathLen(path_len)) {
+    snprintf(out, out_len, "> invalid");
+    return;
+  }
+  if ((path_len & 63) == 0) {
+    snprintf(out, out_len, "> direct");
+    return;
+  }
+
+  uint8_t hash_size = (path_len >> 6) + 1;
+  uint8_t hop_count = path_len & 63;
+  uint8_t byte_len = hop_count * hash_size;
+  char hex[(MAX_PATH_SIZE * 2) + 1];
+  mesh::Utils::toHex(hex, path, byte_len);
+  snprintf(out, out_len, "> hs=%u hops=%u hex=%s", (uint32_t)hash_size, (uint32_t)hop_count, hex);
+}
+
+// PowerSaving variant
+void MyMesh::handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char *command, char *reply) {
   if (region_load_active) {
     if (StrHelper::isBlank(command)) {  // empty/blank line, signal to terminate 'load' operation
       region_map = temp_map;  // copy over the temp instance as new current map
@@ -1408,6 +1604,65 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       Serial.printf("\n");
     }
     reply[0] = 0;
+  // PowerSaving variant
+  } else if (strcmp(command, "get outpath") == 0
+          || strcmp(command, "get outpath path") == 0
+          || strcmp(command, "set outpath") == 0
+          || strncmp(command, "set outpath ", 12) == 0) {
+    bool is_get = strncmp(command, "get ", 4) == 0;
+    bool use_observed_path = strcmp(command, "get outpath path") == 0
+                          || strcmp(command, "set outpath path") == 0;
+    if (sender == NULL) {
+      strcpy(reply, "Err - command needs remote client context");
+    } else if (is_get) {
+      if (use_observed_path) {
+        if (mesh::isObservedClientPathPending(*sender, futureMillis(0))) {
+          strcpy(reply, "> path pending");
+        } else {
+          formatPathReply(sender->observed_path, sender->observed_path_len, reply, 160);
+        }
+      } else {
+        formatPathReply(sender->out_path, sender->out_path_len, reply, 160);
+      }
+    } else {
+      if (use_observed_path) {
+        if (mesh::isObservedClientPathPending(*sender, futureMillis(0))) {
+          strcpy(reply, "Err - path pending");
+        } else if (!mesh::promoteObservedClientPath(*sender)) {
+          strcpy(reply, "Err - no path received");
+        } else {
+          dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+          formatPathReply(sender->out_path, sender->out_path_len, reply, 160);
+        }
+        return;
+      }
+
+      char* spec = command + 11;  // length of "set outpath"
+      if (*spec == ' ') spec++;
+
+      uint8_t path[MAX_PATH_SIZE];
+      uint8_t path_len = OUT_PATH_UNKNOWN;
+      const char* err = NULL;
+      if (!parsePathCommand(spec, path, path_len, err)) {
+        strcpy(reply, err ? err : "Err - invalid path");
+      } else {
+        if (path_len == OUT_PATH_UNKNOWN || path_len == OUT_PATH_FORCE_FLOOD) {
+          memset(sender->out_path, 0, sizeof(sender->out_path));
+          sender->out_path_len = path_len;
+        } else {
+          sender->out_path_len = mesh::Packet::copyPath(sender->out_path, path, path_len);
+        }
+        dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+        if (path_len == OUT_PATH_UNKNOWN) {
+          strcpy(reply, "> outpath cleared");
+        } else {
+          formatPathReply(sender->out_path, sender->out_path_len, reply, 160);
+        }
+      }
+    }
+  // PowerSaving variant
+  } else if (memcmp(command, "batcontrol", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
+    handleBatteryCmd(&command[10], reply);
   } else if (memcmp(command, "discover.neighbors", 18) == 0) {
     const char* sub = command + 18;
     while (*sub == ' ') sub++;
@@ -1417,9 +1672,119 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+  // PowerSaving variant
+#if PACKET_FILTER
+  } else if (strncmp(command, "filter", 6) == 0 && (command[6] == ' ' || command[6] == '\0')) {
+    const char* filter_args = (command[6] == ' ') ? command + 7 : "";
+    _filter.handleCommand(filter_args, reply, *_fs, sender);
+#endif
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
+}
+
+// PowerSaving variant
+#ifndef BATT_FWD_CHECK_INTERVAL_MS
+  #define BATT_FWD_CHECK_INTERVAL_MS  30000   // how often battery is sampled
+#endif
+#ifndef BATT_FWD_CONFIRM_COUNT
+  #define BATT_FWD_CONFIRM_COUNT      3       // consecutive readings needed before switching state
+#endif
+#define BATT_FWD_MIN_MV   1000
+#define BATT_FWD_MAX_MV   30000
+
+// PowerSaving variant
+void MyMesh::checkBattForwarding() {
+  if (!isBattFwdEnabled()) {
+    batt_fwd_suspended = false;
+    batt_fwd_count = 0;
+    return;
+  }
+
+  uint16_t mv = board.getBattMilliVolts();
+  if (mv == 0) {   // no valid reading (board can't measure) - never suspend on that
+    batt_fwd_count = 0;
+    return;
+  }
+
+  // Hysteresis: suspend below suspend_mv, resume at/above resume_mv.
+  // Require several consecutive readings so TX voltage sag / ADC noise doesn't toggle the state.
+  bool want_change = batt_fwd_suspended ? (mv >= _prefs.batt_fwd_resume_mv)
+                                        : (mv <  _prefs.batt_fwd_suspend_mv);
+  if (!want_change) {
+    batt_fwd_count = 0;
+    return;
+  }
+  if (++batt_fwd_count < BATT_FWD_CONFIRM_COUNT) return;
+
+  batt_fwd_count = 0;
+  batt_fwd_suspended = !batt_fwd_suspended;
+  MESH_DEBUG_PRINTLN("Battery %u mV: forwarding %s", (unsigned)mv, batt_fwd_suspended ? "SUSPENDED" : "RESUMED");
+}
+
+// PowerSaving variant
+void MyMesh::handleBatteryCmd(const char* args, char* reply) {
+  while (*args == ' ') args++;
+
+  if (*args == 0) {   // 'battery' -> status
+    uint16_t mv = board.getBattMilliVolts();
+    if (!isBattFwdEnabled()) {
+      sprintf(reply, "batt:%u mV, fwd control: off", (unsigned)mv);
+    } else {
+      sprintf(reply, "batt:%u mV, fwd:%s (suspend <%u, resume >=%u mV)%s",
+              (unsigned)mv,
+              batt_fwd_suspended ? "SUSPENDED" : "on",
+              (unsigned)_prefs.batt_fwd_suspend_mv,
+              (unsigned)_prefs.batt_fwd_resume_mv,
+              _prefs.disable_fwd ? ", repeat off" : "");
+    }
+    return;
+  }
+
+  if (strcmp(args, "off") == 0) {
+    _prefs.batt_fwd_suspend_mv = 0;
+    _prefs.batt_fwd_resume_mv = 0;
+    batt_fwd_suspended = false;
+    batt_fwd_count = 0;
+    savePrefs();
+    strcpy(reply, "OK - battery fwd control off");
+    return;
+  }
+
+  // 'battery <suspend-mV> <resume-mV>'
+  char* ep;
+  long susp = strtol(args, &ep, 10);
+  bool ok = ep != args && *ep == ' ';
+  const char* sp = ep;
+  long res = ok ? strtol(sp, &ep, 10) : 0;
+  ok = ok && ep != sp;
+  while (ok && *ep == ' ') ep++;
+  if (!ok || *ep != 0) {
+    strcpy(reply, "Err - usage: batcontrol [off | <suspend-mV> <resume-mV>]");
+    return;
+  }
+  if (susp < BATT_FWD_MIN_MV || res > BATT_FWD_MAX_MV) {
+    sprintf(reply, "Err - range %d-%d mV", BATT_FWD_MIN_MV, BATT_FWD_MAX_MV);
+    return;
+  }
+  if (res <= susp) {
+    strcpy(reply, "Err - resume-mV must be > suspend-mV");
+    return;
+  }
+
+  _prefs.batt_fwd_suspend_mv = (uint16_t)susp;
+  _prefs.batt_fwd_resume_mv  = (uint16_t)res;
+  savePrefs();
+
+  // Apply immediately based on current reading (user-initiated, no debounce)
+  uint16_t mv = board.getBattMilliVolts();
+  batt_fwd_count = 0;
+  batt_fwd_suspended = (mv > 0 && mv < _prefs.batt_fwd_suspend_mv);
+  next_batt_check = futureMillis(BATT_FWD_CHECK_INTERVAL_MS);
+
+  sprintf(reply, "OK - suspend <%u, resume >=%u mV (now %u mV, fwd:%s)",
+          (unsigned)_prefs.batt_fwd_suspend_mv, (unsigned)_prefs.batt_fwd_resume_mv,
+          (unsigned)mv, batt_fwd_suspended ? "SUSPENDED" : "on");
 }
 
 void MyMesh::loop() {
@@ -1446,13 +1811,23 @@ void MyMesh::loop() {
   if (set_radio_at && millisHasNowPassed(set_radio_at)) { // apply pending (temporary) radio params
     set_radio_at = 0;                                     // clear timer
     radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
+    // PowerSaving variant
+    _prefs.getRadioPrefs()->applyRxPowerSaving(pending_sf, pending_bw);
     MESH_DEBUG_PRINTLN("Temp radio params");
   }
 
   if (revert_radio_at && millisHasNowPassed(revert_radio_at)) { // revert radio params to orig
     revert_radio_at = 0;                                        // clear timer
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    // PowerSaving variant
+    _prefs.getRadioPrefs()->applyRxPowerSaving(_prefs.sf, _prefs.bw);
     MESH_DEBUG_PRINTLN("Radio params restored");
+  }
+
+  // PowerSaving variant
+  if (millisHasNowPassed(next_batt_check)) {
+    next_batt_check = futureMillis(BATT_FWD_CHECK_INTERVAL_MS);
+    checkBattForwarding();
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
@@ -1515,5 +1890,8 @@ bool MyMesh::hasPendingWork() const {
 #if defined(WITH_BRIDGE)
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
-  return _mgr->getOutboundTotal() > 0;
+
+  // PowerSaving variant
+  return _mgr->getOutboundTotal() > 0 || _mgr->getInboundTotal() > 0 ||  // rxdelay packets wait in the inbound queue
+         isTransmitting() || _prefs.getRadioPrefs()->isRxPowerSavingCalibrationActive();
 }

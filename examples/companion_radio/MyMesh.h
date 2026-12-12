@@ -33,6 +33,9 @@
 #include <helpers/StaticPoolPacketManager.h>
 #include <target.h>
 
+// PowerSaving variant
+#include "helpers/PowerSaving.h"
+
 /* ---------------------------------- CONFIGURATION ------------------------------------- */
 
 #ifndef LORA_FREQ

@@ -60,6 +60,8 @@ public:
   char bridge_secret[16]; // for XOR encryption of bridge packets (ESP-NOW only)
   // Power setting
   uint8_t powersaving_enabled = 0; // boolean
+  // PowerSaving variant
+  uint8_t reboot_interval = 0; // hours, 0-255 (default 0=disable)
   // Gps settings
   uint8_t gps_enabled = 0;
   uint32_t gps_interval = 0; // in seconds
@@ -72,15 +74,26 @@ public:
   float adc_multiplier = 0;
   char owner_info[120];
   uint8_t rx_boosted_gain = 0; // power settings
+
+  // PowerSaving variant
+  RxPowerSavingConfig rxps;
+
   uint8_t radio_fem_rxgain = 0; // LoRa FEM RX gain setting
   uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
+  uint8_t radio_fem_rxps = 0;   // PowerSaving variant, FEM RXPS
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t extra_sf[4];
 
+  // PowerSaving variant
+  // Battery-controlled forwarding (repeater). 0 = disabled
+  uint16_t batt_fwd_suspend_mv = 0;  // suspend forwarding when battery drops below this
+  uint16_t batt_fwd_resume_mv = 0;   // resume forwarding when battery reaches this again
+
 private:
-  class RadioPrefs : public CommonRadioPrefs {
+  // PowerSaving variant
+  class RadioPrefs : public FemRxpsRadioPrefs {
     NodePrefs* _parent;
   protected:
     void structure() override {
@@ -93,6 +106,7 @@ private:
       def("rxgain", _parent->rx_boosted_gain);
       def("fem_rxgain", _parent->radio_fem_rxgain);
       def("fem_txgain", _parent->radio_fem_txgain);
+      def("fem_rxps", _parent->radio_fem_rxps); // PowerSaving variant
       def("tx", _parent->tx_power_dbm);
       def("af", _parent->airtime_factor);
       def("rxdelay", _parent->rx_delay_base);
@@ -101,9 +115,27 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+      // PowerSaving variant
+      def("rxps_en", _parent->rxps.enabled);
+      def("rxps_rx_us", _parent->rxps.rx_us);
+      def("rxps_sleep_us", _parent->rxps.sleep_us);
+      def("rxps_level", _parent->rxps.level);
+      def("rxps_preamble", _parent->rxps.preamble);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
+
+    // PowerSaving variant
+    bool getByKey(const char* key, char* value, size_t max_len) override {
+      if (strcmp(key, "pwr_sav_en") == 0) {
+        snprintf(value, max_len, "%u", _parent->powersaving_enabled ? 1u : 0u);
+        return true;
+      }
+      return FemRxpsRadioPrefs::getByKey(key, value, max_len);
+    }
+    // PowerSaving variant
+    RxPowerSavingConfig* getRxPowerSavingConfig() override { return &_parent->rxps; }
+
     // CommonRadioPrefs interface
     float getFreq() const override { return _parent->freq; }
     void setFreq(float f) override { _parent->freq = f; markDirty(); }
@@ -139,6 +171,10 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
+
+    // PowerSaving variant
+    uint8_t getFEMRxps() const override { return _parent->radio_fem_rxps; }
+    void setFEMRxps(uint8_t on) override { _parent->radio_fem_rxps = on; markDirty(); }
   };
   RadioPrefs radio;
 
@@ -209,6 +245,8 @@ private:
     void structure() override {
       def("adc_mult", _parent->adc_multiplier);
       def("pwr_sav_en", _parent->powersaving_enabled);
+      // PowerSaving variant
+      def("pwr_reboot_int", _parent->reboot_interval);
     }
   public:
     PowerPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -224,6 +262,10 @@ private:
       def("f_max_uns", _parent->flood_max_unscoped);
       def("f_max_adv", _parent->flood_max_advert);
       def("loop", _parent->loop_detect);
+
+      // PowerSaving variant
+      def("batt_susp", _parent->batt_fwd_suspend_mv);
+      def("batt_res", _parent->batt_fwd_resume_mv);
     }
   public:
     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -265,6 +307,9 @@ protected:
 
 public:
   NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
+	  // PowerSaving variant
+    rxps.enabled = 0;
+
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;
@@ -274,6 +319,10 @@ public:
   }
 
   CommonRadioPrefs* getRadioPrefs() { return &radio; }
+
+  // PowerSaving variant
+  const CommonRadioPrefs* getRadioPrefs() const { return &radio; }
+  
   CommonGpsPrefs* getGpsPrefs() { return &gps; }
   KeyValueStore* getCustom() { return &custom; }
 
