@@ -68,7 +68,7 @@ static bool parseField(const char* tok, FilterField& out) {
     if (strcmp(tok, "route")    == 0) { out = FilterField::ROUTE;    return true; }
     if (strcmp(tok, "payload")  == 0) { out = FilterField::TYPE;     return true; }
     if (strcmp(tok, "hops")     == 0) { out = FilterField::HOPS;     return true; }
-    if (strcmp(tok, "pathsize") == 0) { out = FilterField::PATHSIZE; return true; }
+    if (strcmp(tok, "pathsize") == 0) { out = FilterField::PATH_SIZE; return true; }
     if (strcmp(tok, "path")     == 0) { out = FilterField::PATH;     return true; }
     if (strcmp(tok, "channel")  == 0) { out = FilterField::CHANNEL;  return true; }
     if (strcmp(tok, "snr")      == 0) { out = FilterField::SNR;      return true; }
@@ -165,7 +165,7 @@ static bool parseScalarValue(const char* tok, FilterField field, int16_t& out) {
         case FilterField::TYPE:
             return parseTypeValue(tok, out);
         case FilterField::HOPS:
-        case FilterField::PATHSIZE: {
+        case FilterField::PATH_SIZE: {
             char* end;
             long v = strtol(tok, &end, 0);
             if (*end != '\0' || v < 0 || v > 255) return false;
