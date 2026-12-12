@@ -1,8 +1,12 @@
 #pragma once
 #include "ConfigSerializer.h"
 #include "KeyValueStore.h"
+#include "radiolib/RXPowerSaving.h"
 
 class CommonRadioPrefs : public ConfigSerializer, public KeyValueStore {
+  // PowerSaving variant
+  uint8_t _active_sf = 0;
+  float _active_bw = 0;
 protected:
   CommonRadioPrefs() { }
 public:
@@ -57,8 +61,23 @@ public:
   virtual uint8_t getFEMTxGain() const = 0;
   virtual void setFEMTxGain(uint8_t g) = 0;
 
+  // PowerSaving variant
+  virtual RxPowerSavingConfig* getRxPowerSavingConfig() { return nullptr; }
+  bool applyRxPowerSaving(uint8_t sf, float bw);
+  bool isRxPowerSavingCalibrationActive() const;
+
   bool handleCommand(const char* command, uint32_t sender_timestamp, char* reply);
 
   bool setByKey(const char* key, const char* value) override;   // for dynamic key/value access
   bool getByKey(const char* key, char* value, size_t max_len) override;
+};
+
+class FemRxpsRadioPrefs : public CommonRadioPrefs {
+protected:
+  virtual uint8_t getFEMRxps() const = 0;
+  virtual void setFEMRxps(uint8_t on) = 0;
+
+public:
+  bool getByKey(const char* key, char* value, size_t max_len) override;
+  bool setByKey(const char* key, const char* value) override;
 };

@@ -46,6 +46,59 @@ static const Module::RfSwitchMode_t rfswitch_table[] = {
 };
 #endif
 
+// PowerSaving variant
+// Charge status LED logic (active low charger signals):
+//
+// EXT_PWR_DETECT | EXT_CHRG_DONE | EXT_CHRG_DETECT | State          | LED_RED
+// ---------------+---------------+-----------------+----------------+-----------
+// 0              | -             | -               | No power       | Off
+// 1              | 0             | -               | Charge done    | Solid
+// 1              | 1             | 0               | Charging       | Breathing
+// 1              | 1             | 1               | Fault/unknown  | Fast blink
+static void chargeLedTick() {
+  static uint32_t lastPoll = 0;
+  static uint32_t lastBlink = 0;
+  static bool blinkOn = false;
+  static uint8_t ledState = 0; // 0=off, 1=solid, 2=breathing, 3=fault
+
+  // Charger status doesn't change faster than this
+  if (millis() - lastPoll >= 500) {
+    lastPoll = millis();
+
+    if (!digitalRead(EXT_PWR_DETECT)) {
+      ledState = 0;
+      analogWrite(LED_RED, 0);
+    } else if (digitalRead(EXT_CHRG_DONE) == LOW) {
+      ledState = 1;
+      analogWrite(LED_RED, 255);
+    } else if (digitalRead(EXT_CHRG_DETECT) == LOW) {
+      ledState = 2;
+    } else {
+      ledState = 3;
+    }
+  }
+
+  // Breathing: triangle wave, 2 s period, updated every tick for smoothness
+  if (ledState == 2) {
+    const uint32_t PERIOD_MS = 2000;
+    const uint8_t BRIGHT_MIN = 4;
+    const uint8_t BRIGHT_MAX = 255;
+    uint32_t phase = millis() % PERIOD_MS;
+    uint32_t half = PERIOD_MS / 2;
+    uint8_t level = (phase < half)
+                        ? (uint8_t)((phase * (BRIGHT_MAX - BRIGHT_MIN)) / half + BRIGHT_MIN)
+                        : (uint8_t)(((PERIOD_MS - phase) * (BRIGHT_MAX - BRIGHT_MIN)) / half + BRIGHT_MIN);
+    analogWrite(LED_RED, level);
+  }
+
+  // Fault: fast blink, 200 ms on/off
+  if (ledState == 3 && millis() - lastBlink >= 200) {
+    lastBlink = millis();
+    blinkOn = !blinkOn;
+    analogWrite(LED_RED, blinkOn ? 255 : 0);
+  }
+}
+
 bool radio_init() {
   //rtc_clock.begin(Wire);
   
