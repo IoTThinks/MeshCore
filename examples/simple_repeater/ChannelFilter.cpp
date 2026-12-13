@@ -140,7 +140,7 @@ bool ChannelFilter::_evalScalar(FilterField field, FilterOp op, int16_t val, con
     return applyOp(op, (int16_t)pkt->getPayloadType(), val);
   case FilterField::HOPS:
     return applyOp(op, (int16_t)pkt->getPathHashCount(), val);
-  case FilterField::PATHSIZE:
+  case FilterField::PATH_SIZE:
     return applyOp(op, (int16_t)pkt->getPathHashSize(), val);
   case FilterField::CHANNEL: {
     uint8_t pt = pkt->getPayloadType();
@@ -309,7 +309,7 @@ static const char *fieldStr(FilterField f) {
     return "payload";
   case FilterField::HOPS:
     return "hops";
-  case FilterField::PATHSIZE:
+  case FilterField::PATH_SIZE:
     return "pathsize";
   case FilterField::PATH:
     return "path";
