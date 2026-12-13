@@ -61,6 +61,7 @@ protected:
   void prepareForRadioConfig();
   void sampleNoiseFloorOnce();
   bool publishNoiseFloor();
+  void calibrateNoiseFloorAfterAGCReset(int16_t previous_noise_floor);
   void noiseFloorCalibCheck();
   void endNoiseFloorCalib(unsigned long now);
   int16_t startReceiveMode();
