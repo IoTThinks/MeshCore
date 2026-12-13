@@ -56,6 +56,11 @@ bool CommonRadioPrefs::getByKey(const char* key, char* value, size_t max_len) {
     snprintf(value, max_len, "%d", (uint32_t)getFEMTxGain());
     return true;
   }
+  // PowerSaving variant
+  if (strcmp(key, "fem_rxps") == 0) {
+    snprintf(value, max_len, "%u", static_cast<unsigned>(getFEMRxps()));
+    return true;
+  }
   return false;
 }
 bool CommonRadioPrefs::setByKey(const char* key, const char* value) {
@@ -69,23 +74,13 @@ bool CommonRadioPrefs::setByKey(const char* key, const char* value) {
     markDirty();
     return true;
   }
-  return false;
-}
-
-bool FemRxpsRadioPrefs::getByKey(const char* key, char* value, size_t max_len) {
-  if (strcmp(key, "fem_rxps") == 0) {
-    snprintf(value, max_len, "%u", static_cast<unsigned>(getFEMRxps()));
-    return true;
-  }
-  return CommonRadioPrefs::getByKey(key, value, max_len);
-}
-
-bool FemRxpsRadioPrefs::setByKey(const char* key, const char* value) {
+  // PowerSaving variant
   if (strcmp(key, "fem_rxps") == 0) {
     setFEMRxps(atoi(value) ? 1 : 0);
+    markDirty();
     return true;
   }
-  return CommonRadioPrefs::setByKey(key, value);
+  return false;
 }
 
 bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {

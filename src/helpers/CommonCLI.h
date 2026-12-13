@@ -93,7 +93,7 @@ public:
 
 private:
   // PowerSaving variant
-  class RadioPrefs : public FemRxpsRadioPrefs {
+  class RadioPrefs : public CommonRadioPrefs {
     NodePrefs* _parent;
   protected:
     void structure() override {
@@ -131,7 +131,7 @@ private:
         snprintf(value, max_len, "%u", _parent->powersaving_enabled ? 1u : 0u);
         return true;
       }
-      return FemRxpsRadioPrefs::getByKey(key, value, max_len);
+      return CommonRadioPrefs::getByKey(key, value, max_len);
     }
     // PowerSaving variant
     RxPowerSavingConfig* getRxPowerSavingConfig() override { return &_parent->rxps; }
