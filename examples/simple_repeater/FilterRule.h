@@ -34,7 +34,7 @@ enum class FilterField : uint8_t {
     ROUTE    = 0,   // getRouteType()
     TYPE     = 1,   // getPayloadType()
     HOPS     = 2,   // getPathHashCount()
-    PATHSIZE = 3,   // getPathHashSize()
+    PATH_SIZE = 3,   // getPathHashSize()
     PATH     = 4,   // last hop in path — OR-match
     CHANNEL  = 5,   // payload[0] — channel hash (GRP_TXT / GRP_DATA)
     SNR      = 6,   // packet->_snr in quarter-dB
