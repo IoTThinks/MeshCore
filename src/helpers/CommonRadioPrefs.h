@@ -65,6 +65,9 @@ public:
   virtual uint8_t getFEMRxps() const = 0;
   virtual void setFEMRxps(uint8_t on) = 0;
 
+  // PowerSaving variant: read-only, lets FemRxpsGate report "MCU power saving off"
+  virtual bool isPowerSavingEnabled() const = 0;
+
   // PowerSaving variant
   virtual RxPowerSavingConfig* getRxPowerSavingConfig() { return nullptr; }
   bool applyRxPowerSaving(uint8_t sf, float bw);

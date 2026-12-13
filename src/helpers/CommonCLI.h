@@ -126,15 +126,10 @@ private:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
 
     // PowerSaving variant
-    bool getByKey(const char* key, char* value, size_t max_len) override {
-      if (strcmp(key, "pwr_sav_en") == 0) {
-        snprintf(value, max_len, "%u", _parent->powersaving_enabled ? 1u : 0u);
-        return true;
-      }
-      return CommonRadioPrefs::getByKey(key, value, max_len);
-    }
-    // PowerSaving variant
+    bool isPowerSavingEnabled() const override { return _parent->powersaving_enabled; }
     RxPowerSavingConfig* getRxPowerSavingConfig() override { return &_parent->rxps; }
+    uint8_t getFEMRxps() const override { return _parent->radio_fem_rxps; }
+    void setFEMRxps(uint8_t on) override { _parent->radio_fem_rxps = on; markDirty(); }
 
     // CommonRadioPrefs interface
     float getFreq() const override { return _parent->freq; }
@@ -171,11 +166,7 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
-
-    // PowerSaving variant
-    uint8_t getFEMRxps() const override { return _parent->radio_fem_rxps; }
-    void setFEMRxps(uint8_t on) override { _parent->radio_fem_rxps = on; markDirty(); }
-  };
+   };
   RadioPrefs radio;
 
   class BridgePrefs : public ConfigSerializer {
@@ -307,9 +298,6 @@ protected:
 
 public:
   NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
-	  // PowerSaving variant
-    rxps.enabled = 0;
-
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;

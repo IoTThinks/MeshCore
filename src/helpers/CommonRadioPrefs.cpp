@@ -61,6 +61,11 @@ bool CommonRadioPrefs::getByKey(const char* key, char* value, size_t max_len) {
     snprintf(value, max_len, "%u", static_cast<unsigned>(getFEMRxps()));
     return true;
   }
+  // PowerSaving variant
+  if (strcmp(key, "pwr_sav_en") == 0) {
+    snprintf(value, max_len, "%u", isPowerSavingEnabled() ? 1u : 0u);
+    return true;
+  }
   return false;
 }
 bool CommonRadioPrefs::setByKey(const char* key, const char* value) {

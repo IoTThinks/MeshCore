@@ -184,6 +184,7 @@ private:
     // PowerSaving variant
     uint8_t getFEMRxps() const override { return _parent->radio_fem_rxps; }
     void setFEMRxps(uint8_t on) override { _parent->radio_fem_rxps = on; markDirty(); }
+    bool isPowerSavingEnabled() const override { return _parent->powersaving_enabled; }
   };
   RadioPrefs radio;
 
