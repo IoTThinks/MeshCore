@@ -107,6 +107,22 @@ long UITask::renderCurrScreen() {
     _display->setCursor(0, 30);
     sprintf(tmp, "BW: %03.2f CR: %d", _node_prefs->bw, _node_prefs->cr);
     _display->print(tmp);
+
+    // PowerSaving variant
+    // battery voltage, below BW / CR
+    _display->setCursor(0, 40);
+    uint16_t batt_mv = _board->getBattMilliVolts();
+    if (batt_mv > 0) {
+      sprintf(tmp, "BAT: %u.%02uV", batt_mv / 1000, (batt_mv % 1000) / 10);
+    } else {
+      strcpy(tmp, "BAT: n/a");   // board has no battery sense
+    }
+    _display->print(tmp);
+
+    // PowerSaving variant
+    // Power Saving state
+    _display->setCursor(0, 50);
+    _display->print(_node_prefs->powersaving_enabled ? "PowerSaving: On" : "PowerSaving: Off");
   }
   return 1000;   // 1 sec interval
 }
