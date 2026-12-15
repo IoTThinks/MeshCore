@@ -109,7 +109,28 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
       } else {
         strcpy(fix, "no fix");
       }
-      snprintf(reply, 160, "> on, %s, %s, %s", activity, fix, mode);
+      // PowerSaving variant
+      // periodic mode: next wake, or the latest sleep of the current acquisition
+      char next[24] = "";
+      bool acquiring;
+      uint32_t seconds;
+      if (location->getNextTransition(acquiring, seconds)) {
+        // "2d 3h", "23h 30m", "8m 15s" or "45s", rounded down
+        const unsigned long d = seconds / 86400, h = (seconds % 86400) / 3600,
+                            m = (seconds % 3600) / 60, sec = seconds % 60;
+        char t[16];
+        if (d > 0) {
+          snprintf(t, sizeof(t), "%lud %luh", d, h);
+        } else if (h > 0) {
+          snprintf(t, sizeof(t), "%luh %lum", h, m);
+        } else if (m > 0) {
+          snprintf(t, sizeof(t), "%lum %lus", m, sec);
+        } else {
+          snprintf(t, sizeof(t), "%lus", sec);
+        }
+        snprintf(next, sizeof(next), ", %s in %s", acquiring ? "sleep" : "wake", t);
+      }
+      snprintf(reply, 160, "> on, %s, %s, %s%s", activity, fix, mode, next);
     } else {
       snprintf(reply, 160, "> off, %s", mode);
     }

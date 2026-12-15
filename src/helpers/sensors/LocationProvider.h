@@ -93,6 +93,10 @@ public:
     virtual bool isHardwareEnabled() const { return true; }
     virtual bool isGpsOn() const { return _gpsOn; }
     virtual uint32_t getAcquisitionAge() const { return 0; }
+    // PowerSaving variant
+    // periodic mode: seconds until the GPS wakes (acquiring = false) or, at the latest, sleeps (acquiring = true).
+    // false if the GPS is off, continuous, in "gps once", or the acquisition has no limit.
+    virtual bool getNextTransition(bool& acquiring, uint32_t& seconds) const { return false; }
     virtual bool startOnce() { return false; }
     virtual void setGpsOn(bool on) {
         _gpsOn = on;

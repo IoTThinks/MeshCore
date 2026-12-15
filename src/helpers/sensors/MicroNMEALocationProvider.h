@@ -8,13 +8,13 @@
 #include "GpsGuard.h"   // epochFromFields(); the guard itself only with GPS_GUARD
 
 #ifndef GPS_PERIODIC_ACQUISITION_TIMEOUT_MS
-    #define GPS_PERIODIC_ACQUISITION_TIMEOUT_MS 300000UL
+    #define GPS_PERIODIC_ACQUISITION_TIMEOUT_MS 600000UL // PowerSaving, changed from 300000UL to 600000UL
 #endif
 // default limit for the periodic window before the first fix since boot (a cold start
 // can take up to ~30 min with a weak sky view); 0 = keep searching until a fix.
 // Can be changed at runtime with `gps firstfix`.
 #ifndef GPS_FIRST_FIX_TIMEOUT_MS
-    #define GPS_FIRST_FIX_TIMEOUT_MS 3600000UL
+    #define GPS_FIRST_FIX_TIMEOUT_MS 600000UL   // PowerSaving, changed from 3600000UL to 600000UL
 #endif
 
 // in periodic mode, keep reading after the first valid fix until enough satellites
@@ -260,6 +260,25 @@ public:
 
     uint32_t getAcquisitionAge() const override {
         return (uint32_t)(millis() - _acquisitionStarted) / 1000UL;
+    }
+
+    // PowerSaving variant
+    // read only: uses the same limit as the acquisition timeout in loop()
+    bool getNextTransition(bool& acquiring, uint32_t& seconds) const override {
+        if (!_gpsOn || _gpsPeriodSeconds == 0 || _onceDeadline != 0) return false;
+        if (_acquiringPeriodically) {
+            const uint32_t limit = _lastFix.valid ? GPS_PERIODIC_ACQUISITION_TIMEOUT_MS
+                                                  : _firstFixTimeoutSeconds * 1000UL;
+            if (limit == 0) return false;
+            const uint32_t elapsed = (uint32_t)(millis() - _acquisitionStarted);
+            acquiring = true;
+            seconds = elapsed >= limit ? 0 : (limit - elapsed) / 1000UL;
+            return true;
+        }
+        const long left = (long)(_nextAcquisition - millis());
+        acquiring = false;
+        seconds = left > 0 ? (uint32_t)left / 1000UL : 0;
+        return true;
     }
 
     bool startOnce() override {
