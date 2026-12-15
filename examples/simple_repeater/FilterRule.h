@@ -16,7 +16,6 @@
 #define MAX_PATH_HASH_SIZE        3   // 1, 2 or 3 bytes per hash
 #define MAX_CHANNEL_HASHES        4   // OR-list for channel field
 #define MAX_SOURCE_HASHES         4   // OR-list for source AND condition
-#define MAX_SOURCE_ID_SIZE        3   // source id: 1, 2 or 3 bytes (pubkey prefix)
 #define MAX_SCOPE_NAME_LEN        16  // max length of scope/region name
 
 // Sanity check — rule keys are ra..r? so MAX_FILTER_RULES must fit in a-z
@@ -92,9 +91,8 @@ struct FilterRule {
     // REPEATER field: management payload type list (hard-coded, no value stored)
 
     // SOURCE AND condition — valid with any primary field.
-    // source_hashes[] holds the FIRST byte of each source id (JSON key "src",
-    // unchanged from the 1-byte format). Bytes 2..3 of multi-byte ids live in
-    // source_tail[] at the end of the struct.
+    // Matches src_hash (payload[1]) for txt/req/resp/anonreq/path.
+    // Auto-true (skipped) for advert/ack/ctrl.
     // source_hash_count == 0 means no source filter.
     uint8_t source_hashes[MAX_SOURCE_HASHES];
     uint8_t source_hash_count;
@@ -106,19 +104,6 @@ struct FilterRule {
 
     bool enabled;
     bool in_use;
-
-    // --- Fields below were added after the legacy binary format. ---
-    // Keep them LAST: _loadBinary() reads only the bytes before source_tail.
-
-    // Multi-byte source ids: bytes 2..MAX_SOURCE_ID_SIZE of each id.
-    // source_id_len: 0 (rules saved before this field existed) or 1 = 1-byte ids.
-    uint8_t source_tail[MAX_SOURCE_HASHES][MAX_SOURCE_ID_SIZE - 1];
-    uint8_t source_id_len;
 };
-
-// Effective source id length (old rules have source_id_len == 0 -> 1 byte)
-static inline uint8_t filterSourceIdLen(const FilterRule& r) {
-    return (r.source_id_len >= 1 && r.source_id_len <= MAX_SOURCE_ID_SIZE) ? r.source_id_len : 1;
-}
 
 #endif // PACKET_FILTER

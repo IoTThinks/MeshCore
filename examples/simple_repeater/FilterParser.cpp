@@ -371,22 +371,13 @@ static FilterParseResult parseAddCommand(Tokenizer& tz) {
                     result.error = FilterParseError::TOO_MANY_SOURCES;
                     return result;
                 }
-                // 1, 2 or 3 bytes (pubkey prefix); all ids in a rule must be the same size
                 uint8_t bytes[MAX_PATH_HASH_SIZE];
                 uint8_t len = parseHexBytes(tok, bytes);
-                if (len == 0 || len > MAX_SOURCE_ID_SIZE) {
+                if (len != 1) {
                     result.error = FilterParseError::INVALID_HEX;
                     return result;
                 }
-                if (count == 0) {
-                    result.rule.source_id_len = len;
-                } else if (len != result.rule.source_id_len) {
-                    result.error = FilterParseError::HASH_SIZE_MISMATCH;
-                    return result;
-                }
-                result.rule.source_hashes[count] = bytes[0];
-                memcpy(result.rule.source_tail[count], &bytes[1], len - 1);
-                count++;
+                result.rule.source_hashes[count++] = bytes[0];
             }
             if (count == 0) { result.error = FilterParseError::MISSING_TOKEN; return result; }
             result.rule.source_hash_count = count;
@@ -562,6 +553,13 @@ FilterParseResult parseFilterCommand(const char* input) {
         return result;
     }
 
+    // --- "filter confirm" — keep a pending remote change (global, no profile prefix) ---
+    if (strcmp(tok, "confirm") == 0) {
+        result.error   = FilterParseError::OK;
+        result.command = FilterCommand::CONFIRM;
+        return result;
+    }
+
     // --- "filter profile" — show active profile ---
     if (strcmp(tok, "profile") == 0) {
         result.error   = FilterParseError::OK;
@@ -593,7 +591,7 @@ const char* filterParseErrorStr(FilterParseError err) {
         case FilterParseError::INVALID_RULE_ID:   return "Err - invalid rule id";
         case FilterParseError::INVALID_HEX:       return "Err - invalid hex value";
         case FilterParseError::TOO_MANY_HASHES:   return "Err - too many path hashes (max 4)";
-        case FilterParseError::HASH_SIZE_MISMATCH:return "Err - mixed hash sizes in rule";
+        case FilterParseError::HASH_SIZE_MISMATCH:return "Err - mixed hash sizes in path rule";
         case FilterParseError::UNKNOWN_MODE:      return "Err - unknown mode (use: allow, drop)";
         case FilterParseError::AND_PATH_NOT_ALLOWED:    return "Err - path field not supported as AND condition";
         case FilterParseError::AND_DUPLICATE_FIELD:     return "Err - AND condition cannot use same field as primary";

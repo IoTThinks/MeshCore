@@ -1,11 +1,10 @@
-<!-- PowerSaving variant -->
 # MeshCore Repeater — Packet Filter Engine
 
 The filter engine allows fine-grained control over which packets a repeater forwards. Rules are evaluated in order — the first matching rule wins. If no rule matches, the default policy (`mode`) applies.
 
 The engine supports two independent profiles. Only the active profile evaluates packets. Profiles and the active selection survive reboot.
 
-Rules are stored in `/filter_rules.json`. If the format changes between firmware versions, the file is automatically discarded and rules start fresh. A legacy `/filter_rules.bin` file is migrated automatically on first boot and then deleted.
+Rules are stored in `/filter_rules.json`. If the format changes between firmware versions, the file is automatically discarded and rules start fresh. The old binary `/filter_rules.bin` format is no longer read; rules from that format must be entered again.
 
 ---
 
@@ -52,9 +51,36 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 | `filter mode <allow\|drop>` | Set default policy for active profile |
 | `filter 1 mode drop` / `filter 2 mode allow` | Set mode for specific profile |
 | `filter set profile <1\|2>` | Switch active profile |
-| `filter profile` | Show active profile number |
+| `filter profile` | Show active profile number (and any unconfirmed change) |
+| `filter confirm` | Save a remote change to the active profile — see below |
 
 > Rules are added **disabled** by default. Use `filter enable <id>` to activate them.
+
+---
+
+## Confirming remote changes
+
+A remote CLI command that changes how the **active** profile filters is applied at once but **not saved**. This holds in both `allow` and `drop` mode, because a drop rule on an `allow` profile can lock out the remote CLI too (for example `drop payload eq txt`). If the change locks you out, it undoes itself:
+
+- If you still get replies, send `filter confirm` within 5 minutes. The change is then saved.
+- Without `filter confirm`, the repeater goes back to the saved rules after 5 minutes.
+- A restart before `filter confirm` also goes back to the saved rules, because nothing was written to flash.
+
+```
+filter enable 0
+OK - rule 0 enabled
+Not saved: 'filter confirm' within 300s
+filter confirm
+OK - filter changes saved
+```
+
+Commands that are held: `set profile`, and `mode`, `enable`, `disable`, `del` and `clear` on the active profile. While a change is held, every further remote change is held too and restarts the 5-minute window, so one `filter confirm` at the end of a batch is enough.
+
+Saved at once over the remote CLI, when nothing is held: `add` (new rules are added disabled), and changes to the profile that is not active.
+
+Commands on the local USB console are always saved at once and end any hold, because the USB console is never filtered. `filter profile` shows the time left while a change is held.
+
+The time can be changed at build time with `-D FILTER_CONFIRM_TIMEOUT_MS=<ms>` (default `300000`).
 
 ---
 
@@ -101,7 +127,7 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 A rule can combine multiple conditions with `and`. All conditions must match for the rule to fire.
 
 ```
-filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and source <id> ...] [and scope <name>]
+filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and source <hash> ...] [and scope <name>]
 ```
 
 **Available AND conditions:**
@@ -109,7 +135,7 @@ filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and sourc
 | AND keyword | Description |
 |---|---|
 | `and <field> <op> <value>` | Scalar field — maximum one per rule |
-| `and source <id> [...]` | OR-list of sender ids: first 1, 2 or 3 bytes of the sender's public key |
+| `and source <hash> [...]` | OR-list of 1-byte sender hashes from `payload[1]` |
 | `and scope <name>` | Named region — packet must belong to this scope |
 
 **Restrictions:**
@@ -120,15 +146,7 @@ filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and sourc
 **`nodetype` as AND condition:** `nodetype` is a scalar field, so it can be the one scalar AND condition, e.g. `and nodetype eq chat`.
 
 **`source` check coverage:**
-
-| Payload type | Sender in packet | Bytes compared |
-|---|---|---|
-| `anonreq` | Full public key (`payload[1..32]`) | All bytes of the id (1–3) |
-| `advert` | Full public key (`payload[0..31]`) | All bytes, **only for 2- and 3-byte ids**. With 1-byte ids adverts auto-pass (unchanged behaviour, so `allow repeater and source 0xNN` still lets every advert through) |
-| `req`, `resp`, `txt`, `path` | 1-byte src_hash (`payload[1]`) | First byte only, whatever the id length |
-| everything else (`ack`, `ctrl`, `grptxt`, `grpdata`, ...) | None | Auto-pass |
-
-The 1-byte src_hash in `req`/`resp`/`txt`/`path` is fixed by the packet format (`PATH_HASH_SIZE = 1`) and does not follow the mesh's 1/2/3-byte path hash setting. A source condition on those types also hits every other node with the same first public-key byte.
+Checks `payload[1]` as src_hash for: `req`, `resp`, `txt`, `anonreq`, `path`. Auto-passes for every other payload type, including `advert`, `ack`, `ctrl`, `grptxt` and `grpdata` (no src_hash in payload).
 
 ---
 
@@ -176,7 +194,7 @@ filter add allow nodetype eq repeater            ← let repeater adverts throug
 
 > The filter runs before the repeater handles the packet. A dropped advert is not forwarded **and** not learned by the repeater itself, so those nodes will not show up in its neighbour list.
 
-> `and source` on a `nodetype` rule needs 2- or 3-byte ids, e.g. `filter add drop nodetype eq chat and source 0xA1B2C3`. With 1-byte ids the condition always passes on adverts.
+> `and source` does nothing on a `nodetype` rule: adverts carry no 1-byte sender hash, so the condition always passes.
 
 ---
 
@@ -252,13 +270,11 @@ filter add drop channel eq 0x81 0x11 0x22
 
 ### `source` values
 
-OR-list of up to 4 sender ids: the first 1, 2 or 3 bytes of the sender's public key, as hex with or without `0x`. All ids in a rule must be the same length.
+OR-list of 1-byte hex hashes (sender hash from `payload[1]`). Up to 4 entries.
 
 ```
 filter add allow repeater and source 0x6D
 filter add allow repeater and source 0xAA 0xBB 0xCC 0xDD
-filter add drop payload eq anonreq and source 0xA1B2C3
-filter add drop payload eq advert and source 0xA1B2C3 0x0F1E2D
 ```
 
 ### `snr` values
@@ -323,20 +339,6 @@ filter add drop payload eq txt and source 0xBB
 
 > `source` cannot single out a sender of group messages: `grptxt`/`grpdata` carry no readable sender hash, so the condition passes for all of them.
 
-### Stop answering a node's anonymous requests (e.g. an observer's hourly neighbour/region scan)
-```
-filter add drop payload eq anonreq and source 0xA1B2C3
-```
-
-`anonreq` carries the sender's full public key, so a 3-byte id singles out one node. The filter runs before the repeater handles the packet, so the repeater does not send its (large) region-list reply. This also blocks logins from that key.
-
-### Block a node's adverts
-```
-filter add drop payload eq advert and source 0xA1B2C3
-```
-
-Use a 2- or 3-byte id: with a 1-byte id the source condition auto-passes on adverts and the rule would drop every advert.
-
 ### Allow a private channel through a lockdown
 ```
 filter add allow channel eq 0xBB
@@ -351,6 +353,8 @@ filter 2 enable 0
 filter 2 enable 1
 filter set profile 2
 ```
+
+Over the remote CLI, send `filter confirm` after `filter set profile 2` once you see that you still get replies. The same goes for `filter set profile 1`.
 
 Return to normal:
 ```
@@ -403,8 +407,7 @@ Per rule keys:
 | `af` / `aop` / `av` | Scalar AND field / operator / value (`af` 255 = none) |
 | `ch` / `ch_n` | Channel hashes (4-byte blob) / count |
 | `path` / `pl` / `pn` | Path hashes (12-byte blob) / hash length / count |
-| `src` / `src_n` | First byte of each source id (4-byte blob) / count |
-| `srt` / `sl` | Bytes 2–3 of each source id (8-byte blob) / id length (missing or 0 = 1 byte) |
+| `src` / `src_n` | Source hashes (4-byte blob) / count |
 | `scn` | Scope name (string, max 15 chars, case-sensitive) |
 | `en` / `use` | Enabled / in use (true/false) |
 
@@ -419,8 +422,7 @@ Per rule keys:
 | Maximum scalar AND conditions per rule | 1 |
 | Maximum path hashes per rule | 4 |
 | Maximum channel hashes per rule | 4 |
-| Maximum source ids per AND condition | 4 |
-| Source id size | 1, 2 or 3 bytes — all ids in a rule must be the same size |
+| Maximum source hashes per AND condition | 4 |
 | Path hash size | 1, 2 or 3 bytes — all hashes in a rule must be the same size |
 | Scope name length | Max 15 characters, case-sensitive |
 | `path` / `channel` / `repeater` / `scope` as scalar AND field | Not supported |

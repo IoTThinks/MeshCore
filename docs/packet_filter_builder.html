@@ -1,4 +1,3 @@
-<!-- PowerSaving variant -->
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -255,7 +254,8 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
             <li><b>Profile 2 drops.</b> Build the strict setup here: choose "Drop the packet" and make "Allow management traffic" the first rule, ideally only from your own node.</li>
             <li><b>Send the commands, but keep profile 1 active.</b> Check the rules with <code>filter 2 list</code>.</li>
             <li><b>Switch only when you are sure,</b> with <code>filter set profile 2</code>. The first time, do it with the repeater connected by USB, or where you can easily get to it.</li>
-            <li><b>Locked out?</b> Connect by USB and type <code>filter set profile 1</code>. The USB console is never filtered, so it always works.</li>
+            <li><b>Over the remote CLI, confirm the switch.</b> When a remote command changes the profile the repeater uses, the repeater does not save it yet. If you still get replies, send <code>filter confirm</code> within 5 minutes. If you don't, the repeater goes back to the saved rules by itself, and a restart does the same.</li>
+            <li><b>Locked out?</b> Wait 5 minutes and the unconfirmed change is undone. Or connect by USB and type <code>filter set profile 1</code>. The USB console is never filtered, so it always works.</li>
           </ol>
         </details>
 
@@ -332,8 +332,8 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
             <div class="extra">
               <label class="check"><input type="checkbox" id="x-src"> And only from specific senders</label>
               <div class="body" id="x-src-body">
-                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D A1 F0 or A1B2C3">
-                <p class="hint">Up to 4 senders, separated by spaces: the first 1, 2 or 3 bytes of the sender's public key (2, 4 or 6 hex characters, all the same size). anonreq is compared on all the bytes you give, adverts too when you give 2 or 3 bytes. req, resp, txt and path only carry 1 byte of the sender, so only the first byte is compared there. All other packet types, such as group messages and acks, pass this condition.</p>
+                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D or 6D A1 F0">
+                <p class="hint">Up to 4 one-byte sender hashes (2 hex characters), separated by spaces. Only checked on packet types that carry a sender (req, resp, txt, anonreq, path). All other packet types, such as group messages, adverts and acks, pass this condition.</p>
               </div>
             </div>
 
@@ -498,22 +498,7 @@ function checkPath(s) {
   if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All hashes in a rule must be the same size (e.g. all 2 characters).' };
   return { list: out };
 }
-// source: 1, 2 or 3 bytes each (all the same size), max 4 → 0xNN / 0xNNNN / 0xNNNNNN
-function checkSenders(s) {
-  const toks = splitList(s);
-  if (!toks.length) return { err: 'Enter at least one sender, e.g. 6D or A1B2C3.' };
-  if (toks.length > MAX_LIST) return { err: `At most ${MAX_LIST} senders per rule (you have ${toks.length}).` };
-  const out = [];
-  for (const t of toks) {
-    const h = t.replace(/^0x/i, '');
-    if (!/^[0-9a-f]+$/i.test(h) || ![2, 4, 6].includes(h.length))
-      return { err: `"${t}" is not a valid sender. Use 2, 4 or 6 hex characters (1, 2 or 3 bytes of the public key), e.g. 6D or A1B2C3.` };
-    out.push('0x' + h.toUpperCase());
-  }
-  if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All senders in a rule must be the same size (e.g. all 6 characters).' };
-  return { list: out };
-}
-// channel: 1 byte each, max 4 → 0xNN
+// channel/source: 1 byte each, max 4 → 0xNN
 function checkBytes(s, what) {
   const toks = splitList(s);
   if (!toks.length) return { err: `Enter at least one ${what}, e.g. 6D.` };
@@ -565,7 +550,7 @@ function validate(r) {
     else if (r.and.field === r.field) errors.push('The extra condition must use a different field than the rule itself.');
     else { const e = checkScalar(r.and.field, r.and.op, r.and.value); if (e) errors.push('Extra condition: ' + e); }
   }
-  if (r.source) { const c = checkSenders(r.source.join(' ')); if (c.err) errors.push(c.err); }
+  if (r.source) { const c = checkBytes(r.source.join(' '), 'sender'); if (c.err) errors.push(c.err); }
   if (r.andScope != null) {
     if (r.field === 'scope') errors.push('The rule already uses scope. Remove "only in a specific scope".');
     else { const c = checkScope(r.andScope); if (c.err) errors.push(c.err); }
@@ -585,19 +570,11 @@ function validate(r) {
     if (r.action === 'drop') warns.push('A dropped advert is neither forwarded nor learned by this repeater, so these nodes will not appear in its neighbour list.');
   }
   if (r.source) {
-    // Sender is only checked on these types; on every other type the condition passes.
-    // Adverts carry the full public key, but are only checked with 2- or 3-byte senders.
-    const multi = r.source.length > 0 && r.source[0].length > 4;
-    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'].concat(multi ? ['advert'] : []);
-    const oneByteOnly = ['req', 'resp', 'txt', 'path'];
-    if (multi) {
-      const pv = r.field === 'payload' && r.op === 'eq' ? r.value : (r.and && r.and.field === 'payload' && r.and.op === 'eq' ? r.and.value : null);
-      if (pv && oneByteOnly.includes(pv))
-        warns.push(`Packets of type "${valueText('payload', pv)}" only carry the first byte of the sender, so only that byte is compared. Other nodes with the same first byte are hit too.`);
-    }
+    // Sender is only checked on these types; on every other type the condition passes
+    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'];
     let fixed = null;
     if (r.field === 'channel') fixed = 'group message / group data';
-    else if (usesNodetype && !multi) fixed = 'advert';
+    else if (usesNodetype) fixed = 'advert';
     else if (r.field === 'payload' && r.op === 'eq' && !withSender.includes(r.value)) fixed = valueText('payload', r.value);
     else if (r.and && r.and.field === 'payload' && r.and.op === 'eq' && !withSender.includes(r.and.value)) fixed = valueText('payload', r.and.value);
     if (fixed) warns.push(`The sender condition does nothing here: packets of type "${fixed}" carry no readable sender, so the rule hits them from every sender.`);
@@ -744,7 +721,7 @@ function readEditor() {
     const af = $('a-field').value, afk = FIELDS[af].kind;
     r.and = { field: af, op: $('a-op').value, value: afk === 'select' ? $('a-vsel').value : String($('a-vnum').value).trim() };
   }
-  if ($('x-src').checked) { const c = checkSenders($('s-list').value); r.source = c.list || splitList($('s-list').value); }
+  if ($('x-src').checked) { const c = checkBytes($('s-list').value, 'sender'); r.source = c.list || splitList($('s-list').value); }
   if ($('x-scope').checked && field !== 'scope') r.andScope = $('sc-name').value.trim();
   return r;
 }
@@ -859,9 +836,11 @@ function buildCommands() {
   }
   if (state.profiles[state.active].mode === 'drop')
     groups.push({ title: 'Activate — only when you are sure', separate: true, lines: [{ c: `filter set profile ${state.active}`,
-      why: `Profile ${state.active} drops everything no rule allows. Check it with "filter ${state.active} list" first. If you lose access: connect by USB and type "filter set profile ${state.active === 1 ? 2 : 1}".` }] });
+      why: `Profile ${state.active} drops everything no rule allows. Check it with "filter ${state.active} list" first. If you lose access: connect by USB and type "filter set profile ${state.active === 1 ? 2 : 1}".` },
+      { c: 'filter confirm', why: 'Over the remote CLI only: send it within 5 minutes if you still get replies. Without it the repeater goes back to the saved rules.' }] });
   else
-    groups.push({ title: 'Active profile', lines: [{ c: `filter set profile ${state.active}`, why: `The repeater uses profile ${state.active}` }] });
+    groups.push({ title: 'Active profile', lines: [{ c: `filter set profile ${state.active}`, why: `The repeater uses profile ${state.active}` },
+      { c: 'filter confirm', why: 'Saves the changes over the remote CLI. It only gets through if the repeater still answers you. Over USB it just says there is nothing to confirm.' }] });
   return groups;
 }
 
@@ -882,6 +861,7 @@ function renderOutput() {
   [1, 2].forEach((p) => { if (lockoutRisk(p)) warns.push(`Profile ${p} drops everything, and no enabled rule allows management traffic. If you use the remote CLI, you can lose access to the repeater${p === state.active ? '' : ' once this profile becomes active'}. Add for example "Allow management traffic".`); });
   if (state.profiles[state.active].mode === 'drop' && state.profiles[state.active === 1 ? 2 : 1].mode === 'drop')
     warns.push('Both profiles drop everything no rule allows, so there is no profile to fall back to. Keep one profile on "Forward the packet".');
+  infos.push('Over the remote CLI, changes to the profile the repeater uses are not saved until you send <code>filter confirm</code> within 5 minutes. Send it once after all commands, when you still get replies. Without it the repeater goes back to the saved rules. Over USB, changes are saved at once.');
   if (state.profiles[state.active].mode === 'drop')
     infos.push(`"Copy all" leaves out <code>filter set profile ${state.active}</code>, so the repeater keeps the profile it uses now. Send that line on its own when you have checked the rules.`);
   if (!state.clear) infos.push('Without deleting first, the page cannot know which IDs the new rules get. Run <code>filter N list</code> and turn them on with <code>filter N enable &lt;id&gt;</code>. If the profile is full (8 rules), new rules are rejected.');
@@ -968,7 +948,7 @@ function parseAdd(raw) {
     if (low[i] !== 'and') throw `unexpected "${t[i]}"`;
     i++;
     const kw = low[i++];
-    if (kw === 'source') { const c = checkSenders(takeList().join(' ')); if (c.err) throw c.err; r.source = c.list; }
+    if (kw === 'source') { const c = checkBytes(takeList().join(' '), 'sender'); if (c.err) throw c.err; r.source = c.list; }
     else if (kw === 'scope') { r.andScope = t[i++] || ''; }
     else { if (r.and) throw 'only one extra condition is allowed';
       const af = kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
@@ -990,7 +970,7 @@ function importCommands(text) {
     try {
       const a = (toks[k] || '').toLowerCase();
       if (a === 'set') { const v = toks[k + 2]; if ((toks[k + 1] || '').toLowerCase() !== 'profile' || !['1', '2'].includes(v)) throw 'use "filter set profile 1" or "2"'; s.active = +v; n++; return; }
-      if (a === 'profile' || a === 'list') return;
+      if (a === 'profile' || a === 'list' || a === 'confirm') return;
       if (a === '1' || a === '2') { p = +a; k++; }
       const cmd = (toks[k] || '').toLowerCase(), rest = toks.slice(k + 1);
       if (cmd === 'add') { const slot = slots[p].indexOf(null); if (slot < 0) throw `profile ${p} is full (${MAX_RULES} rules)`; slots[p][slot] = parseAdd(rest); }

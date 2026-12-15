@@ -46,6 +46,7 @@ enum class FilterCommand : uint8_t {
     MODE,
     SET_PROFILE,
     GET_PROFILE,
+    CONFIRM,        // save a remote change that is waiting for confirmation
 };
 
 // ---------------------------------------------------------------------------
