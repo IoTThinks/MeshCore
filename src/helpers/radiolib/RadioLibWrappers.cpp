@@ -66,7 +66,7 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
 
 void RadioLibWrapper::idle() {
   // PowerSaving variant
-  if (_rx_ps_armed) stopReceiveDutyCycle();
+  stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
 
   _radio->standby();
   state = STATE_IDLE;   // need another startReceive()
@@ -90,7 +90,7 @@ void RadioLibWrapper::resetAGC() {
   if (isPacketPendingOrReceiving() || state == STATE_TX_WAIT) return;
 
   // PowerSaving variant
-  if (_rx_ps_armed) stopReceiveDutyCycle();
+  stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
 
   doResetAGC();
   state = STATE_IDLE;   // trigger a startReceive()
@@ -158,7 +158,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   if (state & STATE_INT_READY) {
     // PowerSaving variant
     if (isPacketReady()) {
-      if (_rx_ps_armed) stopReceiveDutyCycle();
+      stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
       len = _radio->getPacketLength();
       if (len > 0) {
         if (len > sz) { len = sz; }
@@ -200,7 +200,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   // PowerSaving variant
-  if (_rx_ps_armed) stopReceiveDutyCycle();
+  stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
 
   _board->onBeforeTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
@@ -242,7 +242,7 @@ bool RadioLibWrapper::isChannelActive() {
   // cad: hardware channel activity detection
   if (_cad_enabled) {
     // PowerSaving variant
-    if (_rx_ps_armed) stopReceiveDutyCycle();
+    stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
 
     int16_t result = performChannelScan();
     // scanChannel() triggers DIO interrupt (CAD done) which sets STATE_INT_READY
@@ -316,7 +316,7 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
 
 // PowerSaving variant
 void RadioLibWrapper::powerOff() {
-  if (_rx_ps_armed) stopReceiveDutyCycle();
+  stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
   _radio->sleep();
 }
 
@@ -400,9 +400,10 @@ int16_t RadioLibWrapper::startReceiveMode() {
   if (_nf_calib_active && _rx_ps_armed && isPacketPendingOrReceiving()) {
     return RADIOLIB_ERR_NONE;
   }
-  if (_rx_ps_armed) stopReceiveDutyCycle();
+  // Cleanup: stopReceiveDutyCycle() checks _rx_ps_armed itself,
+  // and clears _rx_ps_armed and the effective timings, so the branches below need not
+  stopReceiveDutyCycle();
   if (!_rx_ps_enabled || _nf_calib_active) {
-    _rx_ps_armed = false;
     const int16_t err = startContinuousReceive();
     if (err == RADIOLIB_ERR_NONE) _nf_sample_from = millis() + NF_CALIB_SETTLE_MS;
     _rx_ps_last_error = err;
@@ -412,7 +413,6 @@ int16_t RadioLibWrapper::startReceiveMode() {
   if (!_rx_ps_arm_retry.canAttempt()) {
     // arming has failed repeatedly; stop paying for a doomed SPI round-trip on
     // every RX restart. A config change (setRxPowerSaving) re-enables retries.
-    _rx_ps_armed = false;
     const int16_t err = startContinuousReceive();
     if (err == RADIOLIB_ERR_NONE) _nf_sample_from = millis() + NF_CALIB_SETTLE_MS;
     else _rx_ps_last_error = err;
@@ -440,10 +440,8 @@ int16_t RadioLibWrapper::startReceiveMode() {
     return err;
   }
 
-  _rx_ps_armed = false;
+  // _rx_ps_armed and the effective timings were already cleared by stopReceiveDutyCycle() above
   _rx_ps_last_error = err;
-  _rx_ps_eff_rx_us = 0;
-  _rx_ps_eff_sleep_us = 0;
   n_rx_ps_arm_failures++;
   _rx_ps_arm_retry.recordFailure();
   MESH_DEBUG_PRINTLN("RadioLibWrapper: startReceiveDutyCycle(%d), continuous RX fallback", err);
@@ -456,6 +454,7 @@ int16_t RadioLibWrapper::startReceiveMode() {
 
 // PowerSaving variant
 void RadioLibWrapper::stopReceiveDutyCycle() {
+  if (!_rx_ps_armed) return;   // callers no longer check _rx_ps_armed themselves
   int16_t err = stopDutyCycleHardware();
   _rx_ps_armed = false;
   _rx_ps_eff_rx_us = 0;
