@@ -915,6 +915,7 @@ SensorMesh::SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Millise
   // GPS defaults
   _prefs.gps_enabled = 0;
   _prefs.gps_interval = 0;
+  _prefs.gps_period = 86400; // PowerSaving variant: GPS wakes every 24 hours
   _prefs.advert_loc_policy = ADVERT_LOC_PREFS;
   _prefs.radio_fem_rxgain = 0; // PowerSaving variant
   _prefs.radio_fem_txgain = 0;

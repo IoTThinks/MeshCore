@@ -67,7 +67,7 @@ public:
   uint8_t getSpreadingFactor() const override { return ((CustomSX1262 *)_radio)->spreadingFactor; }
   virtual void powerOff() override {
     // PowerSaving variant
-    if (_rx_ps_armed) stopReceiveDutyCycle();
+    stopReceiveDutyCycle();   // Cleanup: it checks _rx_ps_armed itself
     ((CustomSX1262 *)_radio)->sleep(false);
   }
 

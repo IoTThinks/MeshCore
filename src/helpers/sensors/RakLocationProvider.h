@@ -238,6 +238,11 @@ public:
         return _useI2c ? (uint32_t)(millis() - _acquisitionStarted) / 1000UL : _nmea.getAcquisitionAge();
     }
 
+    // PowerSaving variant: next wake/sleep only on the serial NMEA path
+    bool getNextTransition(bool& acquiring, uint32_t& seconds) const override {
+        return _useI2c ? false : _nmea.getNextTransition(acquiring, seconds);
+    }
+
     bool startOnce() override {
         return _useI2c ? false : _nmea.startOnce();   // not supported on the RAK12500
     }
