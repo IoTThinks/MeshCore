@@ -184,6 +184,8 @@ public:
 
   virtual void savePrefs() { }
   virtual void enterCLIRescue() { }
+  // PowerSaving variant: uptime for the UI; the companion keeps a counter that does not wrap
+  virtual uint64_t getUptimeMillis() const { return millis(); }
 
   void loop();
 };
