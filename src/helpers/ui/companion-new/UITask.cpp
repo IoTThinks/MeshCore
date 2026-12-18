@@ -330,7 +330,8 @@ public:
       display.setColor(UIColor::title_bkg);
     }
     int y = 14;
-    int x = display.width() / 2 - 5 * (HomePage::Count-1);
+    // PowerSaving variant: page dots start at the left, leaving room for the uptime on the right
+    int x = 2;
     for (uint8_t i = 0; i < HomePage::Count; i++, x += 10) {
       if (i == _page) {
         display.fillRect(x-1, y-1, 4, 4);
@@ -338,6 +339,23 @@ public:
         display.fillRect(x, y, 2, 2);
       }
     }
+
+    // PowerSaving variant
+    // uptime below the battery icon: "3d 4h", "5h 12m" or "42m".
+    // The mesh keeps the uptime (it counts past the 49.7-day millis() wrap).
+    const uint32_t up_min = (uint32_t)(_task->getMesh()->getUptimeMillis() / 60000ULL);
+    char up_str[16];
+    if (up_min >= 24UL * 60UL) {
+      snprintf(up_str, sizeof(up_str), "%lud %luh", (unsigned long)(up_min / 1440UL),
+               (unsigned long)((up_min % 1440UL) / 60UL));
+    } else if (up_min >= 60UL) {
+      snprintf(up_str, sizeof(up_str), "%luh %lum", (unsigned long)(up_min / 60UL),
+               (unsigned long)(up_min % 60UL));
+    } else {
+      snprintf(up_str, sizeof(up_str), "%lum", (unsigned long)up_min);
+    }
+    display.setTextSize(1);
+    display.drawTextRightAlign(display.width() - 1, 12, up_str);
 
     if (_page == HomePage::FIRST) {
       static constexpr uint32_t MIN_VALID_RTC_EPOCH = 1735689600UL; // 2025-01-01 00:00:00 UTC

@@ -1930,7 +1930,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       out_frame[i++] = RESP_CODE_STATS;
       out_frame[i++] = STATS_TYPE_CORE;
       uint16_t battery_mv = board.getBattMilliVolts();
-      uint32_t uptime_secs = _ms->getMillis() / 1000;
+      uint32_t uptime_secs = (uint32_t)(_uptime_millis / 1000);  // PowerSaving variant: no wrap every 49.7 days.
       uint8_t queue_len = (uint8_t)_mgr->getOutboundTotal();
       memcpy(&out_frame[i], &battery_mv, 2); i += 2;
       memcpy(&out_frame[i], &uptime_secs, 4); i += 4;
@@ -2626,6 +2626,12 @@ void MyMesh::checkSerialInterface() {
 
 void MyMesh::loop() {
   BaseChatMesh::loop();
+
+  // PowerSaving variant
+  // update uptime
+  const uint32_t uptime_now = millis();
+  _uptime_millis += (uint32_t)(uptime_now - _uptime_last_millis);
+  _uptime_last_millis = uptime_now;
 
   if (_cli_rescue) {
     checkCLIRescueCmd();

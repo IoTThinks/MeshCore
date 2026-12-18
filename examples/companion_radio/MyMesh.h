@@ -194,7 +194,15 @@ public:
   // To check if there is pending work
   bool hasPendingWork() const;
 
+  // PowerSaving variant
+  // uptime that keeps counting past the 49.7-day millis() wrap (same as the repeater/room server)
+  uint64_t getUptimeMillis() const override { return _uptime_millis; }
+
 private:
+  // PowerSaving variant
+  uint64_t _uptime_millis = 0;
+  uint32_t _uptime_last_millis = 0;
+
   void writeOKFrame();
   void writeErrFrame(uint8_t err_code);
   void writeDisabledFrame();
