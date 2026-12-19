@@ -66,6 +66,16 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 
 ---
 
+#### View this node's clock
+**Usage:** 
+- `clock`
+
+**Output:**
+- `tz.offset` is 0: UTC time, e.g. `07:05 - 19/12/2026 UTC`
+- `tz.offset` is not 0: local time only, e.g. `14:05 - 19/12/2026 UTC+7.0`
+
+---
+
 #### Fine-tune the battery reading
 **Usage:**
 - `get adc.multiplier`
