@@ -176,6 +176,11 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
 .ch-result { display: flex; align-items: baseline; gap: 12px; background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 10px 12px; }
 .ch-result .big { font-family: var(--font-mono); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ch-result .key { font-family: var(--font-mono); font-size: 11.5px; color: var(--code-dim); word-break: break-all; min-width: 0; }
+/* Button that swaps its label without changing width: both labels share one grid cell */
+.btn-swap { display: inline-grid; }
+.btn-swap > span { grid-area: 1 / 1; text-align: center; }
+.btn-swap > .alt, .btn-swap.confirming > .main { visibility: hidden; }
+.btn-swap.confirming > .alt { visibility: visible; }
 .dropzone { border: 1.5px dashed var(--line); border-radius: 7px; padding: 6px 12px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .dropzone:hover { border-color: var(--accent); color: var(--ink); }
 .dropzone.over { border-color: var(--accent); border-style: solid; background: var(--accent-soft); color: var(--ink); }
@@ -201,7 +206,7 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
       <button class="btn ghost" id="btn-savefile" type="button">Save file</button>
       <input type="file" id="file-in" accept=".json,application/json" hidden>
       <button class="btn ghost" id="btn-import-toggle" type="button">Load commands</button>
-      <button class="btn ghost danger" id="btn-reset" type="button">Start over</button>
+      <button class="btn ghost danger btn-swap" id="btn-reset" type="button" title="Deletes all rules in both profiles. Click twice."><span class="main">Start over</span><span class="alt" aria-hidden="true">Click again</span></button>
     </div>
   </header>
 
@@ -242,6 +247,9 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
           </div>
         </div>
         <div class="msgs" id="mode-msgs"></div>
+        <div class="row" id="auto-mgmt-row" hidden>
+          <label class="switch" style="color:var(--ink);font-size:14px"><input type="checkbox" id="auto-mgmt" checked> Add "Allow management traffic" first automatically, so I keep access to the repeater</label>
+        </div>
         <div class="row">
           <label class="switch" style="color:var(--ink);font-size:14px"><input type="checkbox" id="make-active"> Make this profile active on the repeater</label>
         </div>
@@ -332,8 +340,8 @@ dialog.ch::backdrop { background: rgba(8, 16, 18, .55); }
             <div class="extra">
               <label class="check"><input type="checkbox" id="x-src"> And only from specific senders</label>
               <div class="body" id="x-src-body">
-                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D or 6D A1 F0">
-                <p class="hint">Up to 4 one-byte sender hashes (2 hex characters), separated by spaces. Only checked on packet types that carry a sender (req, resp, txt, anonreq, path). All other packet types, such as group messages, adverts and acks, pass this condition.</p>
+                <input type="text" id="s-list" spellcheck="false" autocomplete="off" placeholder="e.g. 6D or A1B2C3 F00D11">
+                <p class="hint">Up to 4 senders, separated by spaces. A sender is the first 1, 2 or 3 bytes of its public key (2, 4 or 6 hex characters), all the same size. Logins (anonreq) are checked against the whole sender. Adverts are checked only with 2- or 3-byte senders. For req, resp, txt and path only the first byte is compared. All other packet types, such as group messages and acks, pass this condition.</p>
               </div>
             </div>
 
@@ -498,7 +506,7 @@ function checkPath(s) {
   if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All hashes in a rule must be the same size (e.g. all 2 characters).' };
   return { list: out };
 }
-// channel/source: 1 byte each, max 4 → 0xNN
+// channel: 1 byte each, max 4 → 0xNN
 function checkBytes(s, what) {
   const toks = splitList(s);
   if (!toks.length) return { err: `Enter at least one ${what}, e.g. 6D.` };
@@ -511,6 +519,23 @@ function checkBytes(s, what) {
   }
   return { list: out };
 }
+// source: sender ids of 1, 2 or 3 bytes (start of the public key), max 4, all the same size → 0xNN[NN[NN]]
+function checkSenders(s) {
+  const toks = splitList(s);
+  if (!toks.length) return { err: 'Enter at least one sender, e.g. 6D or A1B2C3.' };
+  if (toks.length > MAX_LIST) return { err: `At most ${MAX_LIST} senders per rule (you have ${toks.length}).` };
+  const out = [];
+  for (const t of toks) {
+    let h = t.replace(/^0x/i, '');
+    if (/^[0-9a-f]$/i.test(h)) h = '0' + h;   // "6" -> "06", as for 1-byte values elsewhere
+    if (!/^[0-9a-f]+$/i.test(h) || ![2, 4, 6].includes(h.length))
+      return { err: `"${t}" is not a valid sender. Use 2, 4 or 6 hex characters (1, 2 or 3 bytes of the public key), e.g. 6D or A1B2C3.` };
+    out.push('0x' + h.toUpperCase());
+  }
+  if (new Set(out.map((h) => h.length)).size > 1) return { err: 'All senders in a rule must be the same size (e.g. all 6 characters).' };
+  return { list: out };
+}
+const senderBytes = (list) => (list && list.length ? (list[0].length - 2) / 2 : 0);
 function checkScope(s) {
   const t = String(s || '').trim();
   if (!t) return { err: 'Enter the scope/region name.' };
@@ -550,7 +575,7 @@ function validate(r) {
     else if (r.and.field === r.field) errors.push('The extra condition must use a different field than the rule itself.');
     else { const e = checkScalar(r.and.field, r.and.op, r.and.value); if (e) errors.push('Extra condition: ' + e); }
   }
-  if (r.source) { const c = checkBytes(r.source.join(' '), 'sender'); if (c.err) errors.push(c.err); }
+  if (r.source) { const c = checkSenders(r.source.join(' ')); if (c.err) errors.push(c.err); }
   if (r.andScope != null) {
     if (r.field === 'scope') errors.push('The rule already uses scope. Remove "only in a specific scope".');
     else { const c = checkScope(r.andScope); if (c.err) errors.push(c.err); }
@@ -570,14 +595,23 @@ function validate(r) {
     if (r.action === 'drop') warns.push('A dropped advert is neither forwarded nor learned by this repeater, so these nodes will not appear in its neighbour list.');
   }
   if (r.source) {
-    // Sender is only checked on these types; on every other type the condition passes
-    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'];
+    // Where the firmware finds the sender (see packet_filter.md, "source check coverage"):
+    //   anonreq: whole id; advert: whole id, but only for 2-3 byte ids;
+    //   req/resp/txt/path: first byte only; everything else: condition passes
+    const nb = senderBytes(r.source);
+    const withSender = ['req', 'resp', 'txt', 'anonreq', 'path'].concat(nb >= 2 ? ['advert'] : []);
+    const firstByteOnly = ['req', 'resp', 'txt', 'path'];
+    const pay = r.field === 'payload' && r.op === 'eq' ? r.value : (r.and && r.and.field === 'payload' && r.and.op === 'eq' ? r.and.value : null);
     let fixed = null;
     if (r.field === 'channel') fixed = 'group message / group data';
-    else if (usesNodetype) fixed = 'advert';
-    else if (r.field === 'payload' && r.op === 'eq' && !withSender.includes(r.value)) fixed = valueText('payload', r.value);
-    else if (r.and && r.and.field === 'payload' && r.and.op === 'eq' && !withSender.includes(r.and.value)) fixed = valueText('payload', r.and.value);
-    if (fixed) warns.push(`The sender condition does nothing here: packets of type "${fixed}" carry no readable sender, so the rule hits them from every sender.`);
+    else if (usesNodetype && nb < 2) fixed = 'advert';
+    else if (pay && !withSender.includes(pay)) fixed = valueText('payload', pay);
+    if (fixed) warns.push(usesNodetype || pay === 'advert'
+      ? `The sender condition does nothing here with 1-byte senders: adverts are only checked against 2- or 3-byte senders (e.g. A1B2C3), so the rule hits them from every sender.`
+      : `The sender condition does nothing here: packets of type "${fixed}" carry no readable sender, so the rule hits them from every sender.`);
+    else if (nb >= 2 && pay && firstByteOnly.includes(pay))
+      warns.push(`Only the first byte of each sender is compared for "${valueText('payload', pay)}" packets: they carry just a 1-byte sender hash. Other nodes that start with the same byte are hit too.`);
+    if (nb >= 2) warns.push('Senders longer than 1 byte need repeater firmware with multi-byte source support. Older firmware answers "invalid hex value".');
   }
   // Older firmware cuts list lines at 79 characters; the remote CLI reply is short on every version
   if (ruleArgs(r).length > LIST_LINE_MAX - 5) warns.push('This rule is long. The repeater applies it in full, but "filter list" can show it cut short over remote CLI, and older firmware cannot give it back to "Load from USB".');
@@ -638,7 +672,7 @@ function describe(r) {
 // State + persistence (per-viewer convenience only)
 // ---------------------------------------------------------------------------
 const STORE_KEY = 'mc-filterbuilder-en-v1';
-function blankState() { return { view: 1, active: 1, clear: true, profiles: { 1: { mode: 'allow', rules: [] }, 2: { mode: 'allow', rules: [] } } }; }
+function blankState() { return { view: 1, active: 1, clear: true, autoMgmt: true, profiles: { 1: { mode: 'allow', rules: [] }, 2: { mode: 'allow', rules: [] } } }; }
 function sampleState() {
   const s = blankState();
   s.sample = true;
@@ -721,7 +755,7 @@ function readEditor() {
     const af = $('a-field').value, afk = FIELDS[af].kind;
     r.and = { field: af, op: $('a-op').value, value: afk === 'select' ? $('a-vsel').value : String($('a-vnum').value).trim() };
   }
-  if ($('x-src').checked) { const c = checkBytes($('s-list').value, 'sender'); r.source = c.list || splitList($('s-list').value); }
+  if ($('x-src').checked) { const c = checkSenders($('s-list').value); r.source = c.list || splitList($('s-list').value); }
   if ($('x-scope').checked && field !== 'scope') r.andScope = $('sc-name').value.trim();
   return r;
 }
@@ -820,6 +854,13 @@ $('presets').addEventListener('click', (e) => {
 // ---------------------------------------------------------------------------
 // Command list
 // ---------------------------------------------------------------------------
+// "Allow management traffic" added in front of a drop profile's rules (option, on by default).
+// Only when the profile has no enabled allow-repeater rule of its own, there is room for it,
+// and old rules are deleted first (otherwise its ID and place in the order are unknown).
+const hasMgmtAllow = (P) => P.rules.some((r) => r.enabled && r.action === 'allow' && r.field === 'repeater');
+const autoMgmtWanted = (P) => state.autoMgmt !== false && P.mode === 'drop' && !hasMgmtAllow(P);
+const autoMgmtFor = (p) => { const P = state.profiles[p]; return autoMgmtWanted(P) && state.clear && P.rules.length < MAX_RULES; };
+
 function buildCommands() {
   const groups = [];
   for (const p of [1, 2]) {
@@ -827,9 +868,12 @@ function buildCommands() {
     const used = P.rules.length > 0 || P.mode === 'drop';
     if (!used) continue;
     const lines = [];
+    const auto = autoMgmtFor(p), off = auto ? 1 : 0;   // user rules move one ID down
     if (state.clear) lines.push({ c: `filter ${p} clear`, why: 'Deletes the old rules and sets the default to "forward"' });
+    if (auto) lines.push({ c: `filter ${p} add allow repeater`, why: 'Added automatically: lets management traffic through (remote CLI, login, adverts), so you keep access' });
     P.rules.forEach((r) => lines.push({ c: `filter ${p} add ${ruleArgs(r)}`, why: describe(r) }));
-    if (state.clear) P.rules.forEach((r, i) => { if (r.enabled) lines.push({ c: `filter ${p} enable ${i}`, why: `Turns rule ${i} on` }); });
+    if (auto) lines.push({ c: `filter ${p} enable 0`, why: 'Turns the automatic management rule on' });
+    if (state.clear) P.rules.forEach((r, i) => { if (r.enabled) lines.push({ c: `filter ${p} enable ${i + off}`, why: `Turns rule ${i + off} on` }); });
     // Mode last: a drop default is only applied once the allow rules exist
     if (P.mode === 'drop' || !state.clear) lines.push({ c: `filter ${p} mode ${P.mode}`, why: P.mode === 'drop' ? 'Drop everything that matches no rule' : 'Forward everything that matches no rule' });
     groups.push({ title: `Profile ${p}`, lines });
@@ -846,7 +890,7 @@ function buildCommands() {
 
 function lockoutRisk(p) {
   const P = state.profiles[p];
-  if (P.mode !== 'drop') return false;
+  if (P.mode !== 'drop' || autoMgmtFor(p)) return false;
   return !P.rules.some((r) => r.enabled && r.action === 'allow' &&
     (r.field === 'repeater' || (r.field === 'payload' && r.op === 'eq' && r.value === 'txt')));
 }
@@ -864,6 +908,10 @@ function renderOutput() {
   infos.push('Over the remote CLI, changes to the profile the repeater uses are not saved until you send <code>filter confirm</code> within 5 minutes. Send it once after all commands, when you still get replies. Without it the repeater goes back to the saved rules. Over USB, changes are saved at once.');
   if (state.profiles[state.active].mode === 'drop')
     infos.push(`"Copy all" leaves out <code>filter set profile ${state.active}</code>, so the repeater keeps the profile it uses now. Send that line on its own when you have checked the rules.`);
+  [1, 2].forEach((p) => { const P = state.profiles[p]; if (!autoMgmtWanted(P) || autoMgmtFor(p)) return;
+    infos.push(!state.clear
+      ? `"Allow management traffic" is not added automatically to profile ${p}, because the old rules are not deleted first and its place in the order would be unknown.`
+      : `"Allow management traffic" cannot be added automatically to profile ${p}, because the profile already has ${MAX_RULES} rules.`); });
   if (!state.clear) infos.push('Without deleting first, the page cannot know which IDs the new rules get. Run <code>filter N list</code> and turn them on with <code>filter N enable &lt;id&gt;</code>. If the profile is full (8 rules), new rules are rejected.');
   [1, 2].forEach((p) => { const off = state.profiles[p].rules.filter((r) => !r.enabled).length;
     if (off && state.clear) infos.push(`${off} rule${off > 1 ? 's' : ''} in profile ${p} ${off > 1 ? 'are' : 'is'} turned off and will be added without being enabled.`); });
@@ -886,16 +934,22 @@ function render() {
       : `Profile ${state.view} drops everything that no rule allows. Keep another profile active until you have checked the rules.`);
     $('drop-guide').open = true;
   }
+  $('auto-mgmt-row').hidden = P.mode !== 'drop';
+  $('auto-mgmt').checked = state.autoMgmt !== false;
   renderMsgs($('mode-msgs'), [], mm);
   $('opt-clear').checked = state.clear;
-  $('rule-count').textContent = `${P.rules.length} of ${MAX_RULES}`;
+  $('rule-count').textContent = `${P.rules.length + (autoMgmtFor(state.view) ? 1 : 0)} of ${MAX_RULES}`;
   $('btn-new').disabled = P.rules.length >= MAX_RULES;
   $('btn-new').classList.toggle('primary', P.rules.length < MAX_RULES);
-  if (!P.rules.length) {
+  if (!P.rules.length && !autoMgmtFor(state.view)) {
     $('rules').innerHTML = `<li class="empty">No rules yet. Press "New rule" or pick one of the common rules below.</li>`;
   } else {
-    $('rules').innerHTML = P.rules.map((r, i) => `<li class="rule${r.enabled ? '' : ' off'}${i === editIndex && !$('editor').hidden ? ' editing' : ''}">
-      <div class="rid">${i}</div>
+    const auto = autoMgmtFor(state.view), off = auto ? 1 : 0;   // IDs as they will be on the repeater
+    $('rules').innerHTML = (auto ? `<li class="rule">
+      <div class="rid">0</div>
+      <div><div class="say"><span class="tag allow">Allow</span>management traffic <span class="hint">(added automatically)</span></div>
+        <div class="cmd">allow repeater</div></div></li>` : '') + P.rules.map((r, i) => `<li class="rule${r.enabled ? '' : ' off'}${i === editIndex && !$('editor').hidden ? ' editing' : ''}">
+      <div class="rid">${i + off}</div>
       <div><div class="say"><span class="tag ${r.action}">${r.action === 'drop' ? 'Drop' : 'Allow'}</span>${esc(describe(r).replace(/^(Drop|Allow) /, ''))}</div>
         <div class="cmd">${esc(ruleArgs(r))}</div></div>
       <div class="tools">
@@ -948,7 +1002,7 @@ function parseAdd(raw) {
     if (low[i] !== 'and') throw `unexpected "${t[i]}"`;
     i++;
     const kw = low[i++];
-    if (kw === 'source') { const c = checkBytes(takeList().join(' '), 'sender'); if (c.err) throw c.err; r.source = c.list; }
+    if (kw === 'source') { const c = checkSenders(takeList().join(' ')); if (c.err) throw c.err; r.source = c.list; }
     else if (kw === 'scope') { r.andScope = t[i++] || ''; }
     else { if (r.and) throw 'only one extra condition is allowed';
       const af = kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
@@ -977,6 +1031,11 @@ function importCommands(text) {
       else if (cmd === 'enable' || cmd === 'disable' || cmd === 'del') {
         const id = rest[0]; if (!/^\d+$/.test(id || '') || +id >= MAX_RULES) throw 'invalid rule ID';
         if (cmd === 'del') slots[p][+id] = null; else if (slots[p][+id]) slots[p][+id].enabled = cmd === 'enable'; else throw `rule ${id} does not exist`;
+      }
+      else if (cmd === 'edit') {
+        const id = rest[0]; if (!/^\d+$/.test(id || '') || +id >= MAX_RULES) throw 'invalid rule ID';
+        if (!slots[p][+id]) throw `rule ${id} does not exist`;
+        const nr = parseAdd(rest.slice(1)); nr.enabled = slots[p][+id].enabled; slots[p][+id] = nr;   // keeps on/off state
       }
       else if (cmd === 'clear') { slots[p].fill(null); s.profiles[p].mode = 'allow'; }
       else if (cmd === 'mode') { const m = (rest[0] || '').toLowerCase(); if (!['allow', 'drop'].includes(m)) throw 'use mode allow or drop'; s.profiles[p].mode = m; }
@@ -1007,6 +1066,7 @@ $('make-active').addEventListener('change', (e) => {
   if (state.profiles[state.active].mode === 'drop') toast(`Profile ${state.active} drops everything no rule allows. Only activate it when you are sure.`);
 });
 $('opt-clear').addEventListener('change', (e) => { state.clear = e.target.checked; save(); render(); });
+$('auto-mgmt').addEventListener('change', (e) => { state.autoMgmt = e.target.checked; save(); render(); });
 $('btn-new').addEventListener('click', () => openEditor(-1));
 ['btn-cancel', 'btn-cancel2'].forEach((id) => $(id).addEventListener('click', closeEditor));
 $('btn-save').addEventListener('click', saveEditor);
@@ -1032,10 +1092,18 @@ $('rules').addEventListener('click', (e) => {
 $('term').addEventListener('click', (e) => { const b = e.target.closest('.copy1'); if (b) copyText(b.dataset.c, b); });
 $('btn-copy-all').addEventListener('click', (e) => copyText($('plain').value, e.currentTarget));
 
+let resetTimer = 0;
+function setResetConfirm(b, on) {
+  // Swap the visible label only; the button keeps its width, so the toolbar does not move
+  b.classList.toggle('confirming', on);
+  b.querySelector('.main').setAttribute('aria-hidden', on ? 'true' : 'false');
+  b.querySelector('.alt').setAttribute('aria-hidden', on ? 'false' : 'true');
+}
 $('btn-reset').addEventListener('click', (e) => {
   const b = e.currentTarget;
-  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Click again to delete everything'; setTimeout(() => { b.dataset.confirm = ''; b.textContent = 'Start over'; }, 3000); return; }
-  b.dataset.confirm = ''; b.textContent = 'Start over';
+  clearTimeout(resetTimer);
+  if (!b.classList.contains('confirming')) { setResetConfirm(b, true); resetTimer = setTimeout(() => setResetConfirm(b, false), 3000); return; }
+  setResetConfirm(b, false);
   state = blankState(); editIndex = -1; $('editor').hidden = true; save(); render(); toast('Everything has been reset');
 });
 // ---------------------------------------------------------------------------
@@ -1230,7 +1298,7 @@ $('btn-usb').addEventListener('click', async (ev) => {
       say(['No filter list came back. Check that the repeater runs firmware with the packet filter, that you picked the right port, and that it is not still starting up. Then try again.']);
       return;
     }
-    s.clear = state.clear;
+    s.clear = state.clear; s.autoMgmt = state.autoMgmt;
     state = s; editIndex = -1; $('editor').hidden = true; save(); render();
     const n = s.profiles[1].rules.length + s.profiles[2].rules.length;
     const infos = [`Read ${n} rule${n === 1 ? '' : 's'} from the repeater. Profile ${s.active} is active.`];
@@ -1309,7 +1377,7 @@ async function loadFile(f) {
   }
   try {
     const { s, errs } = fileToState(await f.text());
-    s.clear = state.clear;
+    s.clear = state.clear; s.autoMgmt = state.autoMgmt;
     state = s; editIndex = -1; $('editor').hidden = true; save(); render();
     if (errs.length) { $('import-panel').hidden = false; renderMsgs($('import-msgs'), [], errs.map((x) => x + ' (skipped)')); }
     toast(`Opened ${f.name}`);
@@ -1340,7 +1408,7 @@ $('btn-import-cancel').addEventListener('click', () => { $('import-panel').hidde
 $('btn-import').addEventListener('click', () => {
   const { s, errs, n } = importCommands($('import-text').value);
   if (!n) { renderMsgs($('import-msgs'), errs.length ? errs : ['No filter commands found in the text.'], []); return; }
-  s.clear = state.clear;
+  s.clear = state.clear; s.autoMgmt = state.autoMgmt;
   state = s; editIndex = -1; $('editor').hidden = true; save(); render();
   if (errs.length) renderMsgs($('import-msgs'), [], errs.map((x) => x + ' (skipped)'));
   else { $('import-panel').hidden = true; $('import-msgs').innerHTML = ''; }
