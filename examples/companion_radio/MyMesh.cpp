@@ -2304,6 +2304,21 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     }
     return true;
   }
+  // PowerSaving variant
+  // "clock": local time when tz.offset is set, otherwise UTC time as on repeaters
+  if (strcmp(command, "clock") == 0) {
+    uint32_t now = getRTCClock()->getCurrentTime();
+    if (_prefs.tz_offset != 0) {
+      DateTime lt = DateTime((uint32_t)((int64_t)now + (int64_t)(_prefs.tz_offset * 3600.0f)));
+      float q = _prefs.tz_offset * 4;
+      sprintf(reply, (q == (int)q && ((int)q & 1)) ? "%02d:%02d - %d/%d/%d UTC%+.2f" : "%02d:%02d - %d/%d/%d UTC%+.1f",
+              lt.hour(), lt.minute(), lt.day(), lt.month(), lt.year(), _prefs.tz_offset);
+    } else {
+      DateTime dt = DateTime(now);
+      sprintf(reply, "%02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+    }
+    return true;
+  }
 #ifdef DISPLAY_CLASS
   if (memcmp(command, "set ui.show_clock", 17) == 0) {
     _prefs.ui_show_clock = atoi(&command[17]) ? 1 : 0;
