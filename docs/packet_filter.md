@@ -14,6 +14,8 @@ The filter is compiled in with `-D PACKET_FILTER=1`, which is set in `[arduino_b
 
 To leave it out completely (no code, no RAM, no `filter` CLI command), add `-D PACKET_FILTER=0` to the `build_flags` of a board or env. The later `-D` wins. A build where `PACKET_FILTER` is not defined at all also leaves the filter out.
 
+ESP32 and nRF52 repeaters with the packet filter include [advert rate limits](#advert-rate-limits) by default. Use `-D PACKET_ADVERT_THROTTLE=0` to omit the limiter and free its RAM, or `-D PACKET_ADVERT_THROTTLE=1` to include it on another platform.
+
 ---
 
 ## Filter Builder
@@ -47,11 +49,21 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 | `filter enable <id>` | Re-enable a disabled rule |
 | `filter list [<page>]` | List rules — page 0 by default |
 | `filter 1 list` / `filter 2 list` | List rules in specific profile |
-| `filter clear` | Delete all rules in active profile |
+| `filter clear` | Clear rules and reset mode to `allow`, keeping advert limits |
 | `filter mode <allow\|drop>` | Set default policy for active profile |
 | `filter 1 mode drop` / `filter 2 mode allow` | Set mode for specific profile |
 | `filter set profile <1\|2>` | Switch active profile |
 | `filter profile` | Show active profile number |
+| `filter ratelimit advert` | Show [advert rate limits](#advert-rate-limits) for this profile |
+| `filter ratelimit advert client <hours> [count]` | Allow 1 or 2 adverts per client key in 3, 6 or 12 hours |
+| `filter ratelimit advert infra <hours> [count]` | Allow 1 or 2 adverts per infrastructure key in 6, 12 or 24 hours |
+| `filter ratelimit advert <group> off` | Disable one group |
+| `filter ratelimit advert burst` | Show shared limits, available tokens and drops per group |
+| `filter ratelimit advert burst <group> <capacity> <seconds>` | Set a group's token capacity and seconds per token (1–255 each) |
+| `filter ratelimit advert burst <group> off` | Disable only the shared limit for one group |
+| `filter ratelimit advert stats` | Show decisions and estimated TX airtime saved |
+| `filter ratelimit advert stats reset` | Reset counters and saved airtime, keeping the current limits and history |
+| `filter ratelimit advert clear [group]` | Forget admissions and refill buckets for one group or both, keeping counters and settings |
 
 > Rules are added **disabled** by default. Use `filter enable <id>` to activate them.
 
@@ -64,7 +76,7 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 | Token | Description |
 |---|---|
 | `drop` | Drop the packet — do not forward |
-| `allow` | Allow the packet — forward it |
+| `allow` | Pass the packet to the remaining forwarding checks |
 
 ---
 
@@ -237,7 +249,7 @@ Each profile has its own default policy applied when no rule matches:
 
 | Token | Behaviour |
 |---|---|
-| `allow` | Forward the packet *(default at first boot)* |
+| `allow` | Continue with the remaining forwarding checks *(default at first boot)* |
 | `drop` | Drop the packet |
 
 ---
@@ -263,6 +275,111 @@ p2 mode:drop rules:6/8 pg1/2
 - `p1*` — profile 1, currently active
 - `*` after rule ID — rule is disabled
 - Pages are 0-indexed in commands, 1-indexed in output
+
+---
+
+## Advert rate limits
+
+A busy node can send several different adverts in a few minutes. The repeater can still process each update locally while limiting how often it forwards that node's adverts. A shared limit also controls bursts from many different keys. Both groups start **off**.
+
+### Set a limit
+
+Run these commands on the repeater to allow two adverts per client and one per infrastructure node in a 12-hour window.
+
+```text
+filter ratelimit advert client 12 2
+filter ratelimit advert infra 12 1
+filter ratelimit advert
+```
+
+With profile 1 active, the last command should return `advert p1* client=2/12h infra=1/12h storage=ok`. The star marks the active profile. Changes take effect immediately without using a rule slot or requiring `filter enable`.
+
+The first number is the window in hours. The optional second number is the allowance per public key, either `1` or `2`. Omitting it always selects the group default, even if you previously chose a different allowance.
+
+| Group | Type in the signed advert | Default count | Window in hours |
+|---|---|---:|---|
+| `client` | Chat (Companion) or Sensor | 2 | `3`, `6`, `12`, `off` |
+| `infra` | Repeater, Room or any other type | 1 | `6`, `12`, `24`, `off` |
+
+In this example, a Companion can announce itself and immediately send a location update. If it sends four distinct adverts in quick succession with a fresh history, the first two pass and the next two are suppressed. Each admission expires with its own 15-minute time slice. Dropped adverts never extend the window.
+
+To allow two infrastructure adverts in 24 hours, use `filter ratelimit advert infra 24 2`. To return to one in 24 hours, use `filter ratelimit advert infra 24`.
+
+### Limit bursts across different senders
+
+Each enabled group shares a token bucket across all its keys, routes and regions. Each admission costs one token. The bucket starts full and recovers gradually, up to its capacity. These commands restore the defaults for the selected profile.
+
+```text
+filter ratelimit advert burst client 10 30
+filter ratelimit advert burst infra 16 15
+filter ratelimit advert burst
+```
+
+Clients can use ten tokens immediately and recover one every 30 seconds. Infrastructure has sixteen tokens and recovers one every 15 seconds. Both values are integers from 1 to 255. The second value is the time to recover **one** token in seconds. With no further traffic, a completely empty bucket refills in five minutes for clients and four minutes for infrastructure at these settings.
+
+An empty bucket blocks forwarding before the key enters the Bloom filter. A per-key rejection leaves the token available for another sender. During heavy traffic a legitimate new sender can also be held back. Check the burst counters before tightening the limit.
+
+Run `filter ratelimit advert burst` to see settings and live counters. In this example, clients have two tokens left and four adverts have been held back by the shared limit.
+
+```text
+burst p1*
+client=10/30s left=2 drop=4
+infra=16/15s left=16 drop=0
+```
+
+`left` counts whole tokens. The burst `drop` counts only empty-bucket rejections and is included in the total `drop` in `stats`. A group marked `idle` has no active window or belongs to the inactive profile. A burst setting alone does not enable a group. Use `filter ratelimit advert burst client off` to keep only the per-key allowance for clients. Use `filter ratelimit advert client off` to disable both checks for clients.
+
+### Check the effect
+
+Run `filter ratelimit advert stats` to see the active profile's counters. In this example the repeater suppressed two of nine client adverts.
+
+```text
+advert p1
+client active=~7 admit=7 drop=2 (22%)
+infra active=~48 admit=48 drop=1 (2%)
+saved=~3.8s
+```
+
+- `active` estimates how many admitted adverts are still in the window. One key can count twice when the allowance is two. A `?` means at least one time slice is saturated.
+- `admit` and `drop` count forwarding decisions since the last reset. The percentage is `drop / (admit + drop)` for that group. Large values use `+` and `-` to fit one reply. Disabled groups do not count traffic.
+- `saved` estimates the total TX airtime avoided across both groups, including the path hash this repeater would add. Missing estimates contribute zero. An admission still counts if the radio later fails to transmit.
+
+### Start a new measurement or clear history
+
+| Command | Effect on the active profile |
+|---|---|
+| `filter ratelimit advert stats reset` | Zero `admit`, `drop`, drop percentages and `saved` for both groups. Existing limits stay in force and `active` can still be nonzero. |
+| `filter ratelimit advert clear client` | Give all clients their full allowance again. |
+| `filter ratelimit advert clear infra` | Give all infrastructure nodes their full allowance again. |
+| `filter ratelimit advert clear` | Give both groups their full allowances again. |
+
+Clearing history also refills the selected buckets and keeps all cumulative statistics. A stats reset clears both groups' burst drop counters and preserves tokens and history. To start completely fresh, use `clear` and `stats reset` together. These commands only affect RAM. An explicit inactive profile returns `inactive` and changes nothing.
+
+### Profiles and disabling limits
+
+Commands use the active profile. For example, `filter 2 ratelimit advert infra 24` updates profile 2 without switching to it. Use `filter 2 ratelimit advert` to check its settings. Only the active profile has live statistics.
+
+To disable both limits on the active profile, run both commands. Use just one to leave the other group unchanged.
+
+```text
+filter ratelimit advert client off
+filter ratelimit advert infra off
+```
+
+- `filter clear` clears ordinary rules and leaves advert limits in place.
+- Rebooting or switching profiles clears history and counters and refills both buckets. Changing a window or count on the active profile resets only that group. Changing only a burst setting refills that bucket and keeps per-key history and counters. Reapplying the same settings preserves all state.
+- Earlier hours-only and per-key settings retain their windows and counts on upgrade. Enabled groups automatically gain the default shared limits. The next settings change writes the new MAT3 format. Older builds cannot read MAT3. Check both profiles after a downgrade.
+- The repeater saves both profiles' limits in `/advert.bin`. If you see `storage=backup`, check the recovered settings. With `storage=error`, neither copy was valid and the limits start off. Reconfigure each profile.
+
+### What gets counted
+
+The limiter runs after signature verification, local advert processing and the usual forwarding checks. It only acts on flood and transport flood adverts. A packet that matches an `allow` rule still goes through these checks. Direct packets and the repeater's own adverts are unaffected.
+
+Each group tracks the origin's full public key across routes and regions. The sender declares its type. A change of group uses the other group's history. The limiter skips adverts with a missing type byte or incomplete location or feature data.
+
+Rotating Bloom filters use 6 KiB of bit arrays (2 KiB for clients and 4 KiB for infrastructure) plus a small amount of bookkeeping, even with both groups off. A match can occasionally suppress an eligible advert. The current 15-minute slice counts toward the window. An entry in a 12-hour window therefore lasts between 11 h 45 min and 12 h. This avoids holding back the next scheduled advert just because the previous one arrived partway through a slice.
+
+Jason Huebert's [advert limiter](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/FILTER.md#cutting-advert-noise-rate-limiter) inspired the rotating Bloom filters. The two profiles come from Michael Gjelsø's [packet filter](https://github.com/IoTThinks/MeshCore/pull/40).
 
 ---
 

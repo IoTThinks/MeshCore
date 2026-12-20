@@ -9,11 +9,12 @@
 
 #include "FilterParser.h"
 #include "FilterRule.h"
+#include "AdvertThrottle.h"
 #include "helpers/IdentityStore.h"   // defines FILESYSTEM
 
 #include <helpers/ConfigSerializer.h>
 
-// Forward declarations — full headers are pulled in by MyMesh.h in .cpp files
+// Forward declarations for the CLI and packet checks
 namespace mesh { class Packet; }
 struct ClientInfo;
 class RegionMap;
@@ -122,6 +123,9 @@ public:
 class ChannelFilter : public ConfigSerializer {
     FilterProfileSerializer _profiles[MAX_FILTER_PROFILES];
     uint8_t                 _active;  // 0-based index of active profile (0 or 1)
+#if PACKET_ADVERT_THROTTLE
+    AdvertThrottle          _adverts;
+#endif
 
 protected:
     void structure() override {
@@ -154,6 +158,10 @@ public:
     // Handle a "filter ..." command string (everything after "filter ").
     // sender == nullptr = local Serial CLI; non-null = remote CLI (paginates).
     void handleCommand(const char* args, char* reply, FILESYSTEM& fs, ClientInfo* sender = nullptr);
+
+#if PACKET_ADVERT_THROTTLE
+    AdvertThrottle& adverts() { return _adverts; }
+#endif
 
     // Rule value formatter — used by formatRuleLine() in ChannelFilter.cpp
     static void formatRuleValue(const FilterRule& rule, char* out, int outlen);

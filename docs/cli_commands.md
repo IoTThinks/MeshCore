@@ -825,6 +825,23 @@ adverts running, set an explicit value in the 60-240 range.
 
 ---
 
+#### Limit forwarded adverts per origin and group (repeater only)
+
+- `filter ratelimit advert` shows the current settings.
+- `filter ratelimit advert client <3|6|12> [1|2]` sets the window in hours and the allowance per Companion or Sensor key. Omitting the count selects two.
+- `filter ratelimit advert infra <6|12|24> [1|2]` sets the window and allowance for all other types. Omitting the count selects one.
+- `filter ratelimit advert <client|infra> off` disables the selected group.
+- `filter ratelimit advert burst` shows shared limits, available tokens and drops per group.
+- `filter ratelimit advert burst <client|infra> <capacity> <seconds>` sets the number of tokens and the time to recover one. Each value accepts integers from 1 to 255.
+- `filter ratelimit advert burst <client|infra> off` disables only the shared limit for that group.
+- `filter ratelimit advert stats` shows admissions, drops and estimated TX airtime saved.
+- `filter ratelimit advert stats reset` resets both groups' counters and saved airtime while preserving history.
+- `filter ratelimit advert clear [client|infra]` clears history and refills the bucket for one group or both if omitted. Counters and settings stay unchanged.
+
+Both groups start off. Enabling a group activates its configured burst limit. Clients default to 10 tokens and recover one every 30 seconds. Infrastructure defaults to 16 tokens and recovers one every 15 seconds. These limits apply independently of `flood.max.advert` and the repeater's own advert interval. See [build options](packet_filter.md#build-flag) and [advert rate limits](packet_filter.md#advert-rate-limits) for examples and window timing.
+
+---
+
 ### ACL
 
 #### Add, update or remove permissions for a companion

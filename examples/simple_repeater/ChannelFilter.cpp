@@ -4,7 +4,8 @@
 
 #include "ChannelFilter.h"
 
-#include "MyMesh.h"
+#include <helpers/RegionMap.h>
+#include <helpers/ClientACL.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -55,11 +56,7 @@ void ChannelFilter::load(FILESYSTEM &fs) {
     f.close();
     // Clamp _active to valid range in case of corrupt file
     if (_active >= MAX_FILTER_PROFILES) _active = 0;
-    return;
-  }
-
-  // JSON not found — try legacy binary migration (loads into profile 1)
-  if (_loadBinary(fs)) {
+  } else if (_loadBinary(fs)) {  // Migrate legacy binary into profile 1
     save(fs);
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
     fs.remove(FILTER_RULES_FILE_BIN);
@@ -67,6 +64,9 @@ void ChannelFilter::load(FILESYSTEM &fs) {
     if (fs.exists(FILTER_RULES_FILE_BIN)) fs.remove(FILTER_RULES_FILE_BIN);
 #endif
   }
+#if PACKET_ADVERT_THROTTLE
+  _adverts.load(fs, _active);
+#endif
 }
 
 void ChannelFilter::save(FILESYSTEM &fs) const {
@@ -591,6 +591,9 @@ void ChannelFilter::_listRules(char *reply, uint8_t page, bool is_remote, uint8_
 
 void ChannelFilter::handleCommand(const char *args, char *reply, FILESYSTEM &fs, ClientInfo *sender) {
   if (!args) args = ""; // guard against null input
+#if PACKET_ADVERT_THROTTLE
+  if (_adverts.handleCommand(args, reply, fs)) return;
+#endif
   bool is_remote = (sender != nullptr);
   FilterParseResult res = parseFilterCommand(args);
 
@@ -606,6 +609,9 @@ void ChannelFilter::handleCommand(const char *args, char *reply, FILESYSTEM &fs,
       return;
     }
     _active = res.target_profile - 1;
+#if PACKET_ADVERT_THROTTLE
+    _adverts.select(_active);
+#endif
     save(fs);
     snprintf(reply, 80, "OK - active profile: %d", res.target_profile);
     return;

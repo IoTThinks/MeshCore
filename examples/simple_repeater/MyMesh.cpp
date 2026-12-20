@@ -610,6 +610,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
       return false;
     }
   }
+#if PACKET_FILTER && PACKET_ADVERT_THROTTLE
+  // Mesh has verified the signature and delivered this flood advert locally.
+  if (packet->isRouteFlood() && packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
+    return _filter.adverts().allow(*packet, *_radio);
+  }
+#endif
   return true;
 }
 
@@ -1789,6 +1795,9 @@ void MyMesh::handleBatteryCmd(const char* args, char* reply) {
 }
 
 void MyMesh::loop() {
+#if PACKET_FILTER && PACKET_ADVERT_THROTTLE
+  _filter.adverts().advance(millis());
+#endif
 #ifdef WITH_BRIDGE
   bridge.loop();
 #endif
