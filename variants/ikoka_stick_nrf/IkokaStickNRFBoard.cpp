@@ -6,7 +6,7 @@
 #include "IkokaStickNRFBoard.h"
 
 void IkokaStickNRFBoard::begin() {
-  NRF52Board::begin();
+  NRF52BoardDCDC::begin();
 
   pinMode(PIN_VBAT, INPUT);
   pinMode(VBAT_ENABLE, OUTPUT);
