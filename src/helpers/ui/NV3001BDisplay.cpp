@@ -207,6 +207,25 @@ static void writeOptionalPin(int pin, int level) {
   digitalWrite(pin, level);
 }
 
+#if NV3001B_USE_SOFTWARE_SPI
+#include <hal/gpio_ll.h>      // direct GPIO register writes: much faster than digitalWrite
+#include <soc/gpio_struct.h>
+
+void NV3001BSoftSPI::begin(int8_t sck, int8_t miso, int8_t mosi, int8_t ss) {
+  pinMode(sck, OUTPUT);
+  pinMode(mosi, OUTPUT);
+  digitalWrite(sck, LOW);   // SPI mode 0: clock idles low
+}
+
+void NV3001BSoftSPI::transfer(uint8_t value) {
+  for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {   // MSB first, data latched on the rising edge
+    gpio_ll_set_level(&GPIO, PIN_TFT_SDA, (value & mask) ? 1 : 0);
+    gpio_ll_set_level(&GPIO, PIN_TFT_SCL, 1);
+    gpio_ll_set_level(&GPIO, PIN_TFT_SCL, 0);
+  }
+}
+#endif
+
 void NV3001BDisplay::writeCommand(uint8_t cmd) {
   spi.beginTransaction(SPISettings(SPI_FREQUENCY, MSBFIRST, SPI_MODE0));
   digitalWrite(PIN_TFT_DC, LOW);
