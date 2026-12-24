@@ -208,21 +208,42 @@ static void writeOptionalPin(int pin, int level) {
 }
 
 #if NV3001B_USE_SOFTWARE_SPI
-#include <hal/gpio_ll.h>      // direct GPIO register writes: much faster than digitalWrite
-#include <soc/gpio_struct.h>
+// Dedicated GPIO: the CPU drives the pins directly (~1 cycle per write).
+// The normal GPIO registers on ESP32-C6 are too slow for bit-banging a full screen.
+#include <driver/dedic_gpio.h>
+#include <hal/dedic_gpio_cpu_ll.h>
+
+static dedic_gpio_bundle_handle_t soft_spi_bundle = NULL;
+static uint32_t soft_spi_mosi_mask = 0;   // channel 0 = data (SDA)
+static uint32_t soft_spi_sck_mask = 0;    // channel 1 = clock (SCL)
 
 void NV3001BSoftSPI::begin(int8_t sck, int8_t miso, int8_t mosi, int8_t ss) {
-  pinMode(sck, OUTPUT);
+  if (soft_spi_bundle) return;   // already set up (turnOn after turnOff)
+
+  pinMode(sck, OUTPUT);   // before the bundle: pinMode resets the pin routing
   pinMode(mosi, OUTPUT);
-  digitalWrite(sck, LOW);   // SPI mode 0: clock idles low
+
+  int pins[] = { mosi, sck };
+  dedic_gpio_bundle_config_t config = {};
+  config.gpio_array = pins;
+  config.array_size = 2;
+  config.flags.out_en = 1;
+  dedic_gpio_new_bundle(&config, &soft_spi_bundle);
+
+  uint32_t offset = 0;
+  dedic_gpio_get_out_offset(soft_spi_bundle, &offset);
+  soft_spi_mosi_mask = 1 << offset;
+  soft_spi_sck_mask = 2 << offset;
+  dedic_gpio_cpu_ll_write_mask(soft_spi_mosi_mask | soft_spi_sck_mask, 0);   // SPI mode 0: clock idles low
 }
 
 void NV3001BSoftSPI::transfer(uint8_t value) {
-  for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {   // MSB first, data latched on the rising edge
-    gpio_ll_set_level(&GPIO, PIN_TFT_SDA, (value & mask) ? 1 : 0);
-    gpio_ll_set_level(&GPIO, PIN_TFT_SCL, 1);
-    gpio_ll_set_level(&GPIO, PIN_TFT_SCL, 0);
+  for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {   // MSB first
+    // clock low + next data bit (data changes on the falling edge, as in SPI mode 0)
+    dedic_gpio_cpu_ll_write_mask(soft_spi_mosi_mask | soft_spi_sck_mask, (value & mask) ? soft_spi_mosi_mask : 0);
+    dedic_gpio_cpu_ll_write_mask(soft_spi_sck_mask, soft_spi_sck_mask);   // clock high: the panel latches the bit
   }
+  dedic_gpio_cpu_ll_write_mask(soft_spi_sck_mask, 0);   // clock idles low
 }
 #endif
 
