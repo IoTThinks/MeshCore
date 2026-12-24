@@ -122,7 +122,7 @@ The time can be changed at build time with `-D FILTER_CONFIRM_TIMEOUT_MS=<ms>` (
 | `rssi` | RSSI in dBm | `eq` `neq` `gt` `lt` | May be inaccurate for delayed flood packets |
 | `repeater` | Management payload types | *(no op/value)* | Primary field only; see below |
 | `scope` | Named region (transport scope) | *(no op)* | Case-sensitive name |
-| `nodetype` | Node type in an advert | `eq` `neq` `gt` `lt` | Adverts only; see below |
+| `advtype` | Node type announced in an advert | `eq` `neq` `gt` `lt` | Adverts only; `nodetype` is accepted as an alias; see below |
 
 ---
 
@@ -158,7 +158,7 @@ filter add <action> <field> [<op> <value>] [and <field> <op> <value>] [and sourc
 - The scalar AND field must differ from the primary field
 - `source` and `scope` can be combined freely with any primary field and with each other
 
-**`nodetype` as AND condition:** `nodetype` is a scalar field, so it can be the one scalar AND condition, e.g. `and nodetype eq chat`.
+**`advtype` as AND condition:** `advtype` is a scalar field, so it can be the one scalar AND condition, e.g. `and advtype eq chat`.
 
 **`source` check coverage:**
 
@@ -203,21 +203,23 @@ Only matches scoped packets (`tflood`/`tdirect`). Direct packets (`direct`/`floo
 
 ---
 
-## `nodetype` field
+## `advtype` field
+
+`advtype` (advert type) was called `nodetype` in earlier versions. `nodetype` is still accepted as an alias, but `filter list` shows `advtype`.
 
 Matches the node type a node announces in its advert: the low nibble of the flags byte, the first byte of the advert's app data (`payload[100]`, after the 32-byte public key, 4-byte timestamp and 64-byte signature). Values follow `ADV_TYPE_*` in `helpers/AdvertDataHelpers.h`.
 
-Only `advert` packets can match. Every other payload type, and an advert with no app data, never matches — also with `neq`. So `nodetype neq repeater` means "adverts from nodes that are not repeaters", not "everything except repeater adverts".
+Only `advert` packets can match. Every other payload type, and an advert with no app data, never matches — also with `neq`. So `advtype neq repeater` means "adverts from nodes that are not repeaters", not "everything except repeater adverts".
 
 ```
-filter add drop nodetype eq chat and hops gt 2   ← drop chat-node adverts from more than 2 hops away
-filter add drop nodetype eq sensor               ← drop all sensor adverts
-filter add allow nodetype eq repeater            ← let repeater adverts through a lockdown
+filter add drop advtype eq chat and hops gt 2   ← drop chat-node adverts from more than 2 hops away
+filter add drop advtype eq sensor               ← drop all sensor adverts
+filter add allow advtype eq repeater            ← let repeater adverts through a lockdown
 ```
 
 > The filter runs before the repeater handles the packet. A dropped advert is not forwarded **and** not learned by the repeater itself, so those nodes will not show up in its neighbour list.
 
-> On a `nodetype` rule, `and source` needs 2- or 3-byte ids. With a 1-byte id it always passes, so the rule hits that node type from every sender: `filter add drop nodetype eq chat and source 0xA1B2C3`.
+> On an `advtype` rule, `and source` needs 2- or 3-byte ids. With a 1-byte id it always passes, so the rule hits that node type from every sender: `filter add drop advtype eq chat and source 0xA1B2C3`.
 
 ---
 
@@ -252,7 +254,7 @@ filter add allow nodetype eq repeater            ← let repeater adverts throug
 
 Numeric values are also accepted, e.g. `5` or `0x05`.
 
-### `nodetype` values
+### `advtype` values
 
 | Token | Constant | Node |
 |---|---|---|
@@ -412,7 +414,7 @@ filter 2 clear
 
 ### Stop distant chat-node adverts but keep repeater adverts
 ```
-filter add drop nodetype eq chat and hops gt 3
+filter add drop advtype eq chat and hops gt 3
 ```
 
 ### Combined AND conditions
@@ -442,7 +444,7 @@ Per rule keys:
 | Key | Field |
 |---|---|
 | `act` | Action (0=drop, 1=allow) |
-| `fld` | Field (0=route 1=payload 2=hops 3=pathsize 4=path 5=channel 6=snr 7=rssi 8=repeater 9=scope 10=nodetype) |
+| `fld` | Field (0=route 1=payload 2=hops 3=pathsize 4=path 5=channel 6=snr 7=rssi 8=repeater 9=scope 10=advtype) |
 | `op` | Operator (0=eq 1=neq 2=gt 3=lt) |
 | `val` | Scalar value |
 | `af` / `aop` / `av` | Scalar AND field / operator / value (`af` 255 = none) |

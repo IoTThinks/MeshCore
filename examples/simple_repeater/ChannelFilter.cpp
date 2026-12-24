@@ -370,7 +370,7 @@ static const char *fieldStr(FilterField f) {
   case FilterField::SCOPE:
     return "scope";
   case FilterField::NODETYPE:
-    return "nodetype";
+    return "advtype";
   default:
     return "?";
   }

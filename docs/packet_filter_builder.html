@@ -477,11 +477,11 @@ const FIELDS = {
               help: 'All traffic needed to manage the repeater: advert, txt, req, resp, ack, anonreq, path and ctrl. Typically used as "Allow" when the default is "Drop".' },
   scope:    { label: 'Scope / region', kind: 'scope', ops: [],
               help: 'Packets sent in a specific scope (region). The name must exist on the repeater.' },
-  nodetype: { label: 'Advert node type', kind: 'select', ops: ['eq', 'neq'], opts: NODETYPE_OPTS,
+  advtype:  { label: 'Advert type', kind: 'select', ops: ['eq', 'neq'], opts: NODETYPE_OPTS,
               help: 'What kind of node sent the advert: chat node, repeater, room server or sensor. Only adverts match. Other packets never do, also with "is not".' }
 };
-const FIELD_ORDER = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'channel', 'path', 'nodetype', 'repeater', 'scope'];
-const AND_FIELDS = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'nodetype'];
+const FIELD_ORDER = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'channel', 'path', 'advtype', 'repeater', 'scope'];
+const AND_FIELDS = ['payload', 'route', 'hops', 'pathsize', 'snr', 'rssi', 'advtype'];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -586,12 +586,12 @@ function validate(r) {
   if (r.field === 'channel' && r.and && r.and.field === 'payload' && !['grptxt', 'grpdata'].includes(r.and.value) && r.and.op === 'eq')
     warns.push('Channel rules only match group messages and group data, so this combination never matches.');
   if (r.field === 'scope') warns.push('Only matches packets sent with a scope (tflood/tdirect).');
-  const usesNodetype = r.field === 'nodetype' || (r.and && r.and.field === 'nodetype');
+  const usesNodetype = r.field === 'advtype' || (r.and && r.and.field === 'advtype');
   if (usesNodetype) {
     const pay = r.field === 'payload' ? r : (r.and && r.and.field === 'payload' ? r.and : null);
     if (pay && ((pay.op === 'eq' && pay.value !== 'advert') || (pay.op === 'neq' && pay.value === 'advert')))
-      warns.push('Node type only matches adverts, so this combination never matches.');
-    warns.push('Node type needs repeater firmware with nodetype support. Older firmware answers "unknown field".');
+      warns.push('Advert type only matches adverts, so this combination never matches.');
+    warns.push('Advert type needs repeater firmware with advtype support. Older firmware answers "unknown field"; there the same field is called nodetype.');
     if (r.action === 'drop') warns.push('A dropped advert is neither forwarded nor learned by this repeater, so these nodes will not appear in its neighbour list.');
   }
   if (r.source) {
@@ -684,6 +684,13 @@ function sampleState() {
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || sampleState(); } catch (e) { state = sampleState(); }
+// Migrate rules saved by older versions of this page: field "nodetype" is now "advtype"
+try {
+  Object.values(state.profiles || {}).forEach((P) => (P.rules || []).forEach((r) => {
+    if (r.field === 'nodetype') r.field = 'advtype';
+    if (r.and && r.and.field === 'nodetype') r.and.field = 'advtype';
+  }));
+} catch (e) { state = sampleState(); }
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
 const prof = () => state.profiles[state.view];
 
@@ -981,14 +988,15 @@ function nodetypeToken(t) {
   if (/^(0x[0-9a-f]+|\d+)$/i.test(t)) { const n = parseInt(t, lt.startsWith('0x') ? 16 : 10); const o = NODETYPE_OPTS.find((x) => x[2] === n); if (o) return o[0]; }
   return lt;
 }
-const valueToken = (field, t) => field === 'payload' ? payloadToken(t) : field === 'nodetype' ? nodetypeToken(t) : t.toLowerCase();
+const valueToken = (field, t) => field === 'payload' ? payloadToken(t) : field === 'advtype' ? nodetypeToken(t) : t.toLowerCase();
 function parseAdd(raw) {
   const t = raw, low = raw.map((x) => x.toLowerCase());
   let i = 0;
   const r = R({});
   r.enabled = false;
   r.action = low[i++]; if (!['drop', 'allow'].includes(r.action)) throw 'unknown action (use drop or allow)';
-  r.field = low[i++]; if (!FIELDS[r.field]) throw `unknown field "${t[i - 1] || ''}"`;
+  r.field = low[i++]; if (r.field === 'nodetype') r.field = 'advtype'; // legacy alias
+  if (!FIELDS[r.field]) throw `unknown field "${t[i - 1] || ''}"`;
   const k = FIELDS[r.field].kind;
   const takeList = () => { const out = []; while (i < t.length && low[i] !== 'and') out.push(t[i++]); return out; };
   if (k === 'scope') { r.scope = t[i++] || ''; }
@@ -1005,7 +1013,7 @@ function parseAdd(raw) {
     if (kw === 'source') { const c = checkSenders(takeList().join(' ')); if (c.err) throw c.err; r.source = c.list; }
     else if (kw === 'scope') { r.andScope = t[i++] || ''; }
     else { if (r.and) throw 'only one extra condition is allowed';
-      const af = kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
+      const af = kw === 'nodetype' ? 'advtype' : kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
       r.and = { field: af, op, value: v }; }
   }
   const v = validate(r);

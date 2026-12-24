@@ -75,7 +75,8 @@ static bool parseField(const char* tok, FilterField& out) {
     if (strcmp(tok, "rssi")     == 0) { out = FilterField::RSSI;     return true; }
     if (strcmp(tok, "repeater") == 0) { out = FilterField::REPEATER; return true; }
     if (strcmp(tok, "scope")    == 0) { out = FilterField::SCOPE;    return true; }
-    if (strcmp(tok, "nodetype") == 0) { out = FilterField::NODETYPE; return true; }
+    // advtype = advert type; "nodetype" is kept as a legacy alias for existing rules and scripts
+    if (strcmp(tok, "advtype")  == 0 || strcmp(tok, "nodetype") == 0) { out = FilterField::NODETYPE; return true; }
     return false;
 }
 
@@ -612,7 +613,7 @@ const char* filterParseErrorStr(FilterParseError err) {
         case FilterParseError::OK:                return "OK";
         case FilterParseError::UNKNOWN_COMMAND:   return "Err - unknown command";
         case FilterParseError::UNKNOWN_ACTION:    return "Err - unknown action (use: drop, allow)";
-        case FilterParseError::UNKNOWN_FIELD:     return "Err - unknown field (use: route, payload, hops, pathsize, path, channel, snr, rssi, repeater, scope, nodetype)";
+        case FilterParseError::UNKNOWN_FIELD:     return "Err - unknown field (use: route, payload, hops, pathsize, path, channel, snr, rssi, repeater, scope, advtype)";
         case FilterParseError::UNKNOWN_OP:        return "Err - unknown operator (use: eq, neq, gt, lt)";
         case FilterParseError::UNKNOWN_VALUE:     return "Err - unknown or out-of-range value";
         case FilterParseError::MISSING_TOKEN:     return "Err - missing token";
