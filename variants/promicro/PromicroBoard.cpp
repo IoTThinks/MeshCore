@@ -4,7 +4,7 @@
 #include "PromicroBoard.h"
 
 void PromicroBoard::begin() {    
-    NRF52Board::begin();
+    NRF52BoardDCDC::begin();
   
     pinMode(PIN_VBAT_READ, INPUT);
 
