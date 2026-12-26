@@ -15,6 +15,7 @@ Example: `batcontrol 3100 3300 3500`
 
 - The battery must reach `<resume-mV>` to leave Suspend. The gap between `<suspend-mV>` and `<resume-mV>` prevents the level from toggling back and forth.
 - Hibernate is left by rebooting. At boot, the battery is read and the level is applied straight away: below `<hibernate-mV>` the repeater goes back to sleep before starting the display UI or sending its advert; below `<suspend-mV>` it starts in Suspend.
+- After a brownout reset (ESP32: the battery voltage collapsed under load and reset the chip), the repeater starts in Suspend even if the battery now reads at or above `<suspend-mV>`. It leaves Suspend the normal way, at `<resume-mV>`. Below `<hibernate-mV>` it still hibernates. The screen stays off from the start of the boot (no "Please wait..."); the user button still turns it on.
 
 ## Commands
 
@@ -46,5 +47,6 @@ Same, and the repeater hibernates below 3.10 V.
 - If the battery drops below several thresholds at once, the repeater goes straight to the deepest level (e.g. from Normal directly to Hibernate).
 - When new thresholds are set, the current voltage is checked immediately (Normal or Suspend; never Hibernate from the CLI).
 - On nRF52, the 30-minute hibernate sleep is a delay with the peripherals off, followed by a reboot.
+- Brownout detection is ESP32 only. The nRF52 does not report a brownout separately from a normal power-on.
 - A reading of 0 mV, from a board without battery measurement, never changes the level.
 - The setting is independent of `set repeat on/off` and is saved in the node preferences, so it survives a reboot.

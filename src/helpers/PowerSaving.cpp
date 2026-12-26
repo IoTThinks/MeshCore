@@ -168,6 +168,11 @@ void PowerSaving::applyBatControl(mesh::MainBoard* board, bool immediate) {
 
   // 4. The level this reading asks for. Already there: nothing to do
   uint8_t target = getBatConLevel(mv);
+  // It resetted by brownout,  boot in Suspend at most
+  // Hibernate mode will skip this case
+  if (immediate && target > BAT_CON_SUSPEND && wasLowVoltageReset()) {
+    target = BAT_CON_SUSPEND;
+  }
   if (target == bat_con_level) {
     bat_con_count = 0;
     return;

@@ -57,10 +57,15 @@ void setup() {
 
 #ifdef DISPLAY_CLASS
   if (display.begin()) {
-    display.startFrame();
-    display.setCursor(0, 0);
-    display.print("Please wait...");
-    display.endFrame();
+    // PowerSaving variant
+    if (PowerSaving::wasLowVoltageReset()) {
+      display.turnOff();   // PowerSaving variant: brownout boot starts in Suspend: screen off
+    } else {
+      display.startFrame();
+      display.setCursor(0, 0);
+      display.print("Please wait...");
+      display.endFrame();
+    }
   }
 #endif
 

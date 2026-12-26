@@ -69,6 +69,15 @@ public:
   static bool isBatControlEnabled();
   static bool isBatConLevelUpTo(uint8_t level) { return bat_con_level <= level; }   // level or lower, e.g. BAT_CON_SUSPEND: forwarding off
 
+  // PowerSaving variant: batcontrol - the last reset was a brownout (battery collapsed under load). ESP32 only, false elsewhere
+  static bool wasLowVoltageReset() {
+#if defined(ESP32_PLATFORM)
+    return esp_reset_reason() == ESP_RST_BROWNOUT;
+#else
+    return false; // Not supported yet
+#endif
+  }
+
   // immediate = true (at boot): reads now and applies the level from this one reading.
   // immediate = false (in loop()): reads the battery every BAT_CON_CHECK_INTERVAL_MS and applies its level
   // after BAT_CON_CONFIRM_COUNT consecutive readings asking for it
