@@ -137,6 +137,7 @@ uint8_t PowerSaving::bat_con_level = PowerSaving::BAT_CON_NORMAL;
 uint8_t PowerSaving::bat_con_target = PowerSaving::BAT_CON_NORMAL;   // level the last readings asked for
 uint8_t PowerSaving::bat_con_count = 0;                              // consecutive readings asking for bat_con_target
 unsigned long PowerSaving::next_bat_con_check = 0;                   // millis() of the next reading
+uint32_t PowerSaving::bat_con_suspended_pkts = 0;                    // packets not forwarded in Suspend, since boot
 
 // Enabled when suspend-mV is set and resume-mV is above it (hibernate-mV is optional)
 bool PowerSaving::isBatControlEnabled() {
@@ -203,10 +204,10 @@ bool PowerSaving::handleBatControlCmd(mesh::MainBoard* board, const char* args, 
     if (!isBatControlEnabled()) {
       sprintf(reply, "batt:%u mV, batcontrol: off", (unsigned)mv);
     } else {
-      sprintf(reply, "batt:%u mV, level:%s (hibernate <%u, suspend <%u, resume >=%u mV)%s",
+      sprintf(reply, "batt:%u mV, %s (hibernate<%u, suspend<%u, resume>=%u mV), susp_pkts:%lu%s",
               (unsigned)mv, BAT_CON_LEVEL_NAMES[bat_con_level],
               (unsigned)bat_con_mv.hibernate_mv, (unsigned)bat_con_mv.suspend_mv, (unsigned)bat_con_mv.resume_mv,
-              repeat_off ? ", repeat off" : "");
+              (unsigned long)bat_con_suspended_pkts, repeat_off ? ", repeat off" : "");
     }
     return false;
   }

@@ -586,7 +586,10 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   if (_prefs.disable_fwd) return false;
 
   // PowerSaving variant
-  if (PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) return false;   // suspended due to low battery
+  if (PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) {   // suspended due to low battery
+    PowerSaving::countBatConSuspendedPacket();
+    return false;
+  }
 
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {

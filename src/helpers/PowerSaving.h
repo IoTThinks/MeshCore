@@ -68,6 +68,7 @@ public:
   static void setBatConMv(const BatConMv& mv) { bat_con_mv = mv; }   // at begin() and after the CLI changed it
   static bool isBatControlEnabled();
   static bool isBatConLevelUpTo(uint8_t level) { return bat_con_level <= level; }   // level or lower, e.g. BAT_CON_SUSPEND: forwarding off
+  static void countBatConSuspendedPacket() { bat_con_suspended_pkts++; }   // PowerSaving variant: a packet not forwarded in Suspend
 
   // PowerSaving variant: batcontrol - the last reset was a brownout (battery collapsed under load). ESP32 only, false elsewhere
   static bool wasLowVoltageReset() {
@@ -96,4 +97,5 @@ private:
   static uint8_t bat_con_target;             // level the pending readings ask for
   static uint8_t bat_con_count;              // consecutive readings asking for bat_con_target
   static unsigned long next_bat_con_check;   // millis() of the next battery reading
+  static uint32_t bat_con_suspended_pkts;    // packets not forwarded in Suspend, since boot
 };

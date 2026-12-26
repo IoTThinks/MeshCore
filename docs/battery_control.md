@@ -1,52 +1,59 @@
 # Battery Control
 
-Battery control can adjust the behaviour of repeaters, room servers and companions based on battery level.
-- The repeater steps down through power levels as the battery voltage drops, and steps back up once the battery has recovered. This saves power on solar or battery-powered nodes, so the devices stays alive and reachable instead of draining completely.
+Battery control changes what the repeater does based on its battery voltage. It steps down as the battery drains and steps back up once the battery has recovered, so solar or battery nodes stay alive instead of draining completely.
 
 ## Levels
 
-Example: `batcontrol 3100 3300 3500`
-
-| Level | Battery | Action |
+| Level | Battery | What it does |
 |---|---|---|
-| Normal (`NORMAL`) | at or above `<suspend-mV>`, e.g. >= 3.30 V<br>(coming back from Suspend: at or above `<resume-mV>`, e.g. >= 3.50 V) | Everything on: forwarding, adverts, CLI, display. |
-| Suspend (`SUSPENDED`) | below `<suspend-mV>`, e.g. < 3.30 V | Forwarding off:<br>- does not forward packets<br>- does not answer discovery requests<br>- reports itself as disabled (same as `set repeat off`)<br>Its own scheduled adverts and remote CLI access keep working. No advert is sent at boot, and the display is not turned on at boot (the user button still turns it on). |
-| Hibernate | below `<hibernate-mV>`, e.g. < 3.10 V | Deep sleep for 30 minutes, then reboot and check again. Stays in this loop until the battery is at or above `<hibernate-mV>`. |
+| Normal | at or above `<suspend-mV>` | Everything is working. |
+| Suspended | below `<suspend-mV>` | Screen off at boot and no repeat forwarding. |
+| Hibernated | below `<hibernate-mV>` | Deep sleep for 30 minutes, reboot, check again. |
 
-- The battery must reach `<resume-mV>` to leave Suspend. The gap between `<suspend-mV>` and `<resume-mV>` prevents the level from toggling back and forth.
-- Hibernate is left by rebooting. At boot, the battery is read and the level is applied straight away: below `<hibernate-mV>` the repeater goes back to sleep before starting the display UI or sending its advert; below `<suspend-mV>` it starts in Suspend.
-- After a brownout reset (ESP32: the battery voltage collapsed under load and reset the chip), the repeater starts in Suspend even if the battery now reads at or above `<suspend-mV>`. It leaves Suspend the normal way, at `<resume-mV>`. Below `<hibernate-mV>` it still hibernates. The screen stays off from the start of the boot (no "Please wait..."); the user button still turns it on.
+- To leave Suspended level, the battery must reach `<resume-mV>`. The gap prevents toggling.
+- The battery is read every 30 s. The level changes after 3 readings in a row (about 1–1.5 min), so short drops during TX are ignored. At boot it is set from one reading.
+- After a brownout reset (ESP32), the repeater boots in Suspended level.
+- A board that reads 0 mV never changes level.
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `batcontrol` | Shows the current battery voltage, the level (`NORMAL` / `SUSPENDED`) and the configured thresholds. |
-| `batcontrol off` | Disables battery control. |
-| `batcontrol <suspend-mV> <resume-mV>` | Enables Normal and Suspend levels. Hibernate is off. |
-| `batcontrol <hibernate-mV> <suspend-mV> <resume-mV>` | Enables all levels. |
+| `batcontrol` | Shows the battery, the level, the thresholds and `susp_pkts` (packets not forwarded in Suspend since boot). |
+| `batcontrol off` | Disables battery control (default). |
+| `batcontrol <suspend-mV> <resume-mV>` | Normal and Suspended level only. |
+| `batcontrol <hibernate-mV> <suspend-mV> <resume-mV>` | All levels. |
 
-## Examples
+Battery control is off by default. Values: 2000–5000 mV, hibernate-mV < suspend-mV < resume-mV. The settings are persisted across reboots.
+
+> [!CAUTION]
+> Choose `<hibernate-mV>` carefully based on your battery type and reading. In Hibernate the repeater is unreachable: no forwarding, no remote CLI, and it goes back to sleep right after each boot. It only comes back when the battery reads at or above `<hibernate-mV>`.
+> - If the value is too high, or the board reads the battery too low, the repeater can hibernate even with a usable battery and stay offline.
+> - Before enabling it, check the reading with `batcontrol` against a multimeter, and correct it with `set adc.multiplier` if needed.
+> - To recover a hibernating node, connect USB (the charger raises the battery voltage), then change the `<hibernate-mV>` to the right value.
+> - If unsure, leave Hibernate off: `batcontrol <suspend-mV> <resume-mV>`.
+
+## Example
 
 ```
-batcontrol 3300 3500
+batcontrol 3100 3300 3500
 ```
 
-Forwarding stops below 3.30 V and starts again at 3.50 V.
+| Battery | Level |
+|---|---|
+| 3.50 V and up | Normal |
+| 3.30–3.50 V | Keeps the current level (stays Normal or stays Suspend), so it doesn't switch back and forth. |
+| 3.10–3.30 V | Suspended mode |
+| below 3.10 V | Hibernate mode |
 
 ```
-batcontrol 3100 3400 3600
+batcontrol
+batt:4296 mV, NORMAL (hibernate<3100, suspend<3300, resume>=3500 mV), susp_pkts:0
 ```
 
-Same, and the repeater hibernates below 3.10 V.
+With `set repeat off`, the reply ends with `repeat off`. Nothing is forwarded, and `susp_pkts` does not count:
 
-## Behaviour
-
-- All values must be within 2000–5000 mV, and `<hibernate-mV>` < `<suspend-mV>` < `<resume-mV>`.
-- The battery is read every 30 seconds; each reading is the average of 10 samples. The level only changes after 3 consecutive readings asking for the same level, which filters out voltage sag during TX and ADC noise. At boot the level is applied from one reading, without waiting.
-- If the battery drops below several thresholds at once, the repeater goes straight to the deepest level (e.g. from Normal directly to Hibernate).
-- When new thresholds are set, the current voltage is checked immediately (Normal or Suspend; never Hibernate from the CLI).
-- On nRF52, the 30-minute hibernate sleep is a delay with the peripherals off, followed by a reboot.
-- Brownout detection is ESP32 only. The nRF52 does not report a brownout separately from a normal power-on.
-- A reading of 0 mV, from a board without battery measurement, never changes the level.
-- The setting is independent of `set repeat on/off` and is saved in the node preferences, so it survives a reboot.
+```
+batcontrol
+batt:4296 mV, NORMAL (hibernate<3100, suspend<3300, resume>=3500 mV), susp_pkts:0, repeat off
+```
