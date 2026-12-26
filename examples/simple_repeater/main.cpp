@@ -110,6 +110,9 @@ void setup() {
 
   the_mesh.begin(fs);
 
+  // PowerSaving variant: batcontrol - apply the battery level now, from one reading
+  PowerSaving::applyBatControl(&board, true);
+
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #endif
@@ -120,7 +123,10 @@ void setup() {
 
   // send out initial zero hop Advertisement to the mesh
 #if ENABLE_ADVERT_ON_BOOT == 1
-  the_mesh.sendSelfAdvertisement(16000, false);
+  // PowerSaving variant: batcontrol - no advert on boot below suspend-mV (not in Normal level)
+  if (!PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) {
+    the_mesh.sendSelfAdvertisement(16000, false);
+  }
 #endif
 
   board.onBootComplete();

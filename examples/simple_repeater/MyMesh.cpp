@@ -586,7 +586,7 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   if (_prefs.disable_fwd) return false;
 
   // PowerSaving variant
-  if (batt_fwd_suspended) return false;   // suspended due to low battery
+  if (PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) return false;   // suspended due to low battery
 
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
@@ -1082,11 +1082,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   last_read_time = 0;
   set_radio_at = revert_radio_at = 0;
 
-  // PowerSaving variant
-  batt_fwd_suspended = false;
-  batt_fwd_count = 0;
-  next_batt_check = 0;
-
   _logging = false;
   region_load_active = false;
   recv_pkt_region = NULL;
@@ -1171,6 +1166,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   acl.load(_fs, self_id);
   // TODO: key_store.begin();
   region_map.load(_fs);
+
+  // PowerSaving variant: batcontrol thresholds from the prefs
+  PowerSaving::setBatConMv({ _prefs.bat_con_hibernate_mv, _prefs.bat_con_suspend_mv, _prefs.bat_con_resume_mv });
 
   // PowerSaving variant
 #if PACKET_FILTER
@@ -1663,7 +1661,13 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char *
     }
   // PowerSaving variant
   } else if (memcmp(command, "batcontrol", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
-    handleBatteryCmd(&command[10], reply);
+    if (PowerSaving::handleBatControlCmd(&board, &command[10], reply, _prefs.disable_fwd)) {   // thresholds changed
+      const PowerSaving::BatConMv& bat_con_mv = PowerSaving::getBatConMv();
+      _prefs.bat_con_hibernate_mv = bat_con_mv.hibernate_mv;
+      _prefs.bat_con_suspend_mv   = bat_con_mv.suspend_mv;
+      _prefs.bat_con_resume_mv    = bat_con_mv.resume_mv;
+      savePrefs();
+    }
   } else if (memcmp(command, "discover.neighbors", 18) == 0) {
     const char* sub = command + 18;
     while (*sub == ' ') sub++;
@@ -1682,110 +1686,6 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char *
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
-}
-
-// PowerSaving variant
-#ifndef BATT_FWD_CHECK_INTERVAL_MS
-  #define BATT_FWD_CHECK_INTERVAL_MS  30000   // how often battery is sampled
-#endif
-#ifndef BATT_FWD_CONFIRM_COUNT
-  #define BATT_FWD_CONFIRM_COUNT      3       // consecutive readings needed before switching state
-#endif
-#define BATT_FWD_MIN_MV   1000
-#define BATT_FWD_MAX_MV   30000
-
-// PowerSaving variant
-void MyMesh::checkBattForwarding() {
-  if (!isBattFwdEnabled()) {
-    batt_fwd_suspended = false;
-    batt_fwd_count = 0;
-    return;
-  }
-
-  uint16_t mv = board.getBattMilliVolts();
-  if (mv == 0) {   // no valid reading (board can't measure) - never suspend on that
-    batt_fwd_count = 0;
-    return;
-  }
-
-  // Hysteresis: suspend below suspend_mv, resume at/above resume_mv.
-  // Require several consecutive readings so TX voltage sag / ADC noise doesn't toggle the state.
-  bool want_change = batt_fwd_suspended ? (mv >= _prefs.batt_fwd_resume_mv)
-                                        : (mv <  _prefs.batt_fwd_suspend_mv);
-  if (!want_change) {
-    batt_fwd_count = 0;
-    return;
-  }
-  if (++batt_fwd_count < BATT_FWD_CONFIRM_COUNT) return;
-
-  batt_fwd_count = 0;
-  batt_fwd_suspended = !batt_fwd_suspended;
-  MESH_DEBUG_PRINTLN("Battery %u mV: forwarding %s", (unsigned)mv, batt_fwd_suspended ? "SUSPENDED" : "RESUMED");
-}
-
-// PowerSaving variant
-void MyMesh::handleBatteryCmd(const char* args, char* reply) {
-  while (*args == ' ') args++;
-
-  if (*args == 0) {   // 'battery' -> status
-    uint16_t mv = board.getBattMilliVolts();
-    if (!isBattFwdEnabled()) {
-      sprintf(reply, "batt:%u mV, fwd control: off", (unsigned)mv);
-    } else {
-      sprintf(reply, "batt:%u mV, fwd:%s (suspend <%u, resume >=%u mV)%s",
-              (unsigned)mv,
-              batt_fwd_suspended ? "SUSPENDED" : "on",
-              (unsigned)_prefs.batt_fwd_suspend_mv,
-              (unsigned)_prefs.batt_fwd_resume_mv,
-              _prefs.disable_fwd ? ", repeat off" : "");
-    }
-    return;
-  }
-
-  if (strcmp(args, "off") == 0) {
-    _prefs.batt_fwd_suspend_mv = 0;
-    _prefs.batt_fwd_resume_mv = 0;
-    batt_fwd_suspended = false;
-    batt_fwd_count = 0;
-    savePrefs();
-    strcpy(reply, "OK - battery fwd control off");
-    return;
-  }
-
-  // 'battery <suspend-mV> <resume-mV>'
-  char* ep;
-  long susp = strtol(args, &ep, 10);
-  bool ok = ep != args && *ep == ' ';
-  const char* sp = ep;
-  long res = ok ? strtol(sp, &ep, 10) : 0;
-  ok = ok && ep != sp;
-  while (ok && *ep == ' ') ep++;
-  if (!ok || *ep != 0) {
-    strcpy(reply, "Err - usage: batcontrol [off | <suspend-mV> <resume-mV>]");
-    return;
-  }
-  if (susp < BATT_FWD_MIN_MV || res > BATT_FWD_MAX_MV) {
-    sprintf(reply, "Err - range %d-%d mV", BATT_FWD_MIN_MV, BATT_FWD_MAX_MV);
-    return;
-  }
-  if (res <= susp) {
-    strcpy(reply, "Err - resume-mV must be > suspend-mV");
-    return;
-  }
-
-  _prefs.batt_fwd_suspend_mv = (uint16_t)susp;
-  _prefs.batt_fwd_resume_mv  = (uint16_t)res;
-  savePrefs();
-
-  // Apply immediately based on current reading (user-initiated, no debounce)
-  uint16_t mv = board.getBattMilliVolts();
-  batt_fwd_count = 0;
-  batt_fwd_suspended = (mv > 0 && mv < _prefs.batt_fwd_suspend_mv);
-  next_batt_check = futureMillis(BATT_FWD_CHECK_INTERVAL_MS);
-
-  sprintf(reply, "OK - suspend <%u, resume >=%u mV (now %u mV, fwd:%s)",
-          (unsigned)_prefs.batt_fwd_suspend_mv, (unsigned)_prefs.batt_fwd_resume_mv,
-          (unsigned)mv, batt_fwd_suspended ? "SUSPENDED" : "on");
 }
 
 void MyMesh::loop() {
@@ -1826,10 +1726,7 @@ void MyMesh::loop() {
   }
 
   // PowerSaving variant
-  if (millisHasNowPassed(next_batt_check)) {
-    next_batt_check = futureMillis(BATT_FWD_CHECK_INTERVAL_MS);
-    checkBattForwarding();
-  }
+  PowerSaving::applyBatControl(&board);   // reads the battery every BAT_CON_CHECK_INTERVAL_MS
 
   uint32_t curr = getRTCClock()->getCurrentTime();
   if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {

@@ -87,9 +87,10 @@ public:
   uint8_t extra_sf[4];
 
   // PowerSaving variant
-  // Battery-controlled forwarding (repeater). 0 = disabled
-  uint16_t batt_fwd_suspend_mv = 0;  // suspend forwarding when battery drops below this
-  uint16_t batt_fwd_resume_mv = 0;   // resume forwarding when battery reaches this again
+  // batcontrol (repeater). 0 = disabled
+  uint16_t bat_con_hibernate_mv = 0;   // deep sleep 30 minutes when battery drops below this (0 = off)
+  uint16_t bat_con_suspend_mv = 0;     // suspend forwarding when battery drops below this
+  uint16_t bat_con_resume_mv = 0;      // resume forwarding when battery reaches this again
 
 private:
   // PowerSaving variant
@@ -255,8 +256,9 @@ private:
       def("loop", _parent->loop_detect);
 
       // PowerSaving variant
-      def("batt_susp", _parent->batt_fwd_suspend_mv);
-      def("batt_res", _parent->batt_fwd_resume_mv);
+      def("batt_hib", _parent->bat_con_hibernate_mv);
+      def("batt_susp", _parent->bat_con_suspend_mv);
+      def("batt_res", _parent->bat_con_resume_mv);
     }
   public:
     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
