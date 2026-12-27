@@ -1,4 +1,3 @@
-<!-- PowerSaving variant -->
 # MeshCore Repeater — Packet Filter Engine
 
 The filter engine allows fine-grained control over which packets a repeater forwards. Rules are evaluated in order — the first matching rule wins. If no rule matches, the default policy (`mode`) applies.
@@ -56,6 +55,8 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 
 > Rules are added **disabled** by default. Use `filter enable <id>` to activate them.
 
+> A command with extra or misplaced text returns an error and changes nothing. The profile number goes right after `filter`: `filter 2 clear`, not `filter clear 2`.
+
 ---
 
 ## Actions
@@ -73,9 +74,9 @@ All commands are prefixed with `filter`. Commands operate on the active profile 
 |---|---|---|---|
 | `route` | Route type | `eq` `neq` | |
 | `payload` | Payload type | `eq` `neq` `gt` `lt` | |
-| `hops` | Number of hops | `eq` `neq` `gt` `lt` | |
+| `hops` | Number of entries in the path: hops passed for flood and trace packets, hops left for other direct packets | `eq` `neq` `gt` `lt` | |
 | `pathsize` | Path hash size in bytes (1–3) | `eq` `neq` `gt` `lt` | |
-| `path` | Last hop repeater hash | `eq` `neq` | OR-list; primary field only |
+| `path` | Last repeater in the path: for flood packets the one it was heard from, for direct packets the last one before the destination (not meaningful for `trace`) | `eq` `neq` | OR-list; primary field only |
 | `channel` | Channel hash byte | `eq` `neq` | OR-list; GRP_TXT/GRP_DATA only; primary field only |
 | `snr` | SNR in whole dB | `eq` `neq` `gt` `lt` | Prefer over `rssi` for flood packets |
 | `rssi` | RSSI in dBm | `eq` `neq` `gt` `lt` | May be inaccurate for delayed flood packets |
@@ -202,7 +203,7 @@ filter add drop path eq ABBA CDCD       ← any of two 2-byte hashes
 
 ### `channel` values
 
-OR-list of hex bytes, with or without `0x` prefix. Only applies to `grptxt` and `grpdata`.
+OR-list of hex bytes, with or without `0x` prefix (never decimal). Only applies to `grptxt` and `grpdata`.
 
 ```
 filter add drop channel eq 0xAB
