@@ -30,6 +30,11 @@ enum class FilterParseError : uint8_t {
     INVALID_PROFILE,
     TOO_MANY_SOURCES,
     SCOPE_NAME_TOO_LONG,
+    TRAILING_TEXT,          // unparsed text left after a complete rule
+    TOO_MANY_AND,           // more than one scalar AND condition
+    TOO_MANY_SCOPES,        // more than one scope in a rule
+    EXTRA_ARGUMENT,         // unparsed text left after a command other than add
+    OP_NOT_ALLOWED,         // gt/lt on a hash list (path, channel)
 };
 
 // ---------------------------------------------------------------------------

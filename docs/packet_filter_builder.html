@@ -462,11 +462,11 @@ const FIELDS = {
   route:    { label: 'Route type', kind: 'select', ops: ['eq', 'neq'], opts: ROUTE_OPTS,
               help: 'Whether the packet is sent as flood (to everyone) or direct along a known path.' },
   hops:     { label: 'Hop count', kind: 'number', ops: ALL_OPS, min: 0, max: 255, def: 8,
-              help: 'How many repeaters the packet has already passed through.' },
+              help: 'For flood packets: how many repeaters the packet has already passed through. For direct packets: how many are left on the route (trace packets count those already passed).' },
   pathsize: { label: 'Path hash size', kind: 'select', ops: ALL_OPS, opts: [['1', '1 byte'], ['2', '2 bytes'], ['3', '3 bytes']],
               help: 'How large the repeater IDs in the path are. Older nodes use 1 byte.' },
   path:     { label: 'Last repeater (path)', kind: 'pathlist', ops: ['eq', 'neq'],
-              help: 'The repeater the packet last came from, given by its hash.' },
+              help: 'For flood packets: the repeater you heard the packet from, given by its hash. For direct packets: the last repeater before the destination. Trace packets carry signal values here, not repeaters.' },
   channel:  { label: 'Channel', kind: 'bytelist', ops: ['eq', 'neq'],
               help: 'The channel hash (1 byte). Only applies to group messages and group data.' },
   snr:      { label: 'Signal-to-noise (SNR)', kind: 'number', ops: ALL_OPS, min: -128, max: 127, def: -10, unit: 'dB',
@@ -543,9 +543,14 @@ function checkScope(s) {
   if (t.length > MAX_SCOPE) return { err: `The scope name can be at most ${MAX_SCOPE} characters (yours is ${t.length}).` };
   return { name: t };
 }
+function badOp(field, op) { return `"${OPS[op] || op}" cannot be used with ${FIELDS[field].label.toLowerCase()}.`; }
+// Older firmware reads a leading zero as octal (010 = 8), so numbers are always written without it
+function plainNumber(field, val) {
+  return FIELDS[field].kind === 'number' && /^-?\d+$/.test(String(val).trim()) ? String(parseInt(val, 10) || 0) : val;
+}
 function checkScalar(field, op, val) {
   const f = FIELDS[field];
-  if (!f.ops.includes(op)) return `"${OPS[op] || op}" cannot be used with ${f.label.toLowerCase()}.`;
+  if (!f.ops.includes(op)) return badOp(field, op);
   if (f.kind === 'select') {
     if (!f.opts.some((o) => o[0] === String(val))) return `Choose a value for ${f.label.toLowerCase()}.`;
   } else if (f.kind === 'number') {
@@ -564,8 +569,10 @@ function validate(r) {
   if (f.kind === 'select' || f.kind === 'number') {
     const e = checkScalar(r.field, r.op, r.value); if (e) errors.push(e);
   } else if (f.kind === 'pathlist') {
+    if (!f.ops.includes(r.op)) errors.push(badOp(r.field, r.op));
     const c = checkPath(r.list.join(' ')); if (c.err) errors.push(c.err);
   } else if (f.kind === 'bytelist') {
+    if (!f.ops.includes(r.op)) errors.push(badOp(r.field, r.op));
     const c = checkBytes(r.list.join(' '), 'channel'); if (c.err) errors.push(c.err);
   } else if (f.kind === 'scope') {
     const c = checkScope(r.scope); if (c.err) errors.push(c.err);
@@ -639,8 +646,8 @@ function ruleArgs(r) {
   const k = FIELDS[r.field].kind;
   if (k === 'scope') s += ` ${r.scope}`;
   else if (k === 'pathlist' || k === 'bytelist') s += ` ${r.op} ${r.list.join(' ')}`;
-  else if (k !== 'none') s += ` ${r.op} ${r.value}`;
-  if (r.and) s += ` and ${r.and.field} ${r.and.op} ${r.and.value}`;
+  else if (k !== 'none') s += ` ${r.op} ${plainNumber(r.field, r.value)}`;
+  if (r.and) s += ` and ${r.and.field} ${r.and.op} ${plainNumber(r.and.field, r.and.value)}`;
   if (r.source) s += ` and source ${r.source.join(' ')}`;
   if (r.andScope != null) s += ` and scope ${r.andScope}`;
   return s;
@@ -648,6 +655,7 @@ function ruleArgs(r) {
 function valueText(field, val) {
   const f = FIELDS[field];
   if (f.kind === 'select') { const o = f.opts.find((x) => x[0] === String(val)); return o ? o[1].toLowerCase() : val; }
+  val = plainNumber(field, val);
   return f.unit ? `${val} ${f.unit}` : String(val);
 }
 function orList(arr) { return arr.length > 1 ? arr.slice(0, -1).join(', ') + ' or ' + arr[arr.length - 1] : arr[0]; }
@@ -687,9 +695,18 @@ try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || sampleState(); } ca
 // Migrate rules saved by older versions of this page: field "nodetype" is now "advtype"
 try {
   Object.values(state.profiles || {}).forEach((P) => (P.rules || []).forEach((r) => {
+    if (!r) return;   // unreadable rule, removed below
     if (r.field === 'nodetype') r.field = 'advtype';
     if (r.and && r.and.field === 'nodetype') r.and.field = 'advtype';
   }));
+} catch (e) { state = sampleState(); }
+// Rules saved by an earlier version of the page may be invalid. The repeater would reject them,
+// and every rule after them would get another ID than the "enable" lines expect.
+const ruleOk = (r) => { try { return !validate(r).errors.length; } catch (e) { return false; } };
+try {
+  let removed = 0;
+  [1, 2].forEach((p) => { const all = state.profiles[p].rules; state.profiles[p].rules = all.filter(ruleOk); removed += all.length - state.profiles[p].rules.length; });
+  if (removed) setTimeout(() => toast(`${removed} saved rule${removed > 1 ? 's were' : ' was'} not valid and ${removed > 1 ? 'have' : 'has'} been removed`), 0);
 } catch (e) { state = sampleState(); }
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
 const prof = () => state.profiles[state.view];
@@ -839,9 +856,9 @@ const PRESETS = [
     rules: [R({ field: 'snr', op: 'lt', value: '-10' })] },
   { t: 'Specific channel', d: 'Drop a channel by its hash. Change 11 to your channel hash.',
     rules: [R({ field: 'channel', list: ['0x11'] })] },
-  { t: 'Noisy repeater', d: 'Drop everything arriving directly from one repeater. Change AB to its hash.',
+  { t: 'Noisy repeater', d: 'Drop flood traffic forwarded to you by one repeater. Copies from other repeaters still get through. Also drops direct packets where it is the last repeater before the destination. Change AB to its hash.',
     rules: [R({ field: 'path', list: ['AB'] })] },
-  { t: 'Lockdown', d: 'Drop everything except management traffic from your own node. Sets the default to "Drop". Change 6D to your hash. Best built in profile 2, see "Using Drop".',
+  { t: 'Lockdown', d: 'Drop everything except management traffic from your own node (adverts, acks and discovery from others still pass). Sets the default to "Drop". Change 6D to your hash. Best built in profile 2, see "Using Drop".',
     mode: 'drop', rules: [R({ action: 'allow', field: 'repeater', source: ['0x6D'] })] }
 ];
 $('presets').innerHTML = PRESETS.map((p, i) => `<button type="button" class="preset" data-i="${i}"><strong>${esc(p.t)}</strong><span>${esc(p.d)}</span></button>`).join('');
@@ -975,7 +992,8 @@ function render() {
 }
 
 // ---------------------------------------------------------------------------
-// Import: replays commands exactly like the firmware (slot allocation, clear, enable)
+// Import: replays commands like the firmware (slot allocation, clear, enable). One difference: a rule
+// that cannot be read keeps its ID here, because the later "enable" lines were written with it in place.
 // ---------------------------------------------------------------------------
 function payloadToken(t) {
   const lt = t.toLowerCase();
@@ -1010,8 +1028,11 @@ function parseAdd(raw) {
     if (low[i] !== 'and') throw `unexpected "${t[i]}"`;
     i++;
     const kw = low[i++];
-    if (kw === 'source') { const c = checkSenders(takeList().join(' ')); if (c.err) throw c.err; r.source = c.list; }
-    else if (kw === 'scope') { r.andScope = t[i++] || ''; }
+    if (kw === 'source') {
+      const more = takeList(); if (!more.length) throw 'sender missing after "and source"';
+      const c = checkSenders([...(r.source || []), ...more].join(' ')); if (c.err) throw c.err; r.source = c.list;   // the repeater joins several lists
+    }
+    else if (kw === 'scope') { if (r.andScope != null) throw 'only one scope is allowed'; r.andScope = t[i++] || ''; }
     else { if (r.and) throw 'only one extra condition is allowed';
       const af = kw === 'nodetype' ? 'advtype' : kw, op = low[i++] || ''; const v = valueToken(af, t[i++] || '');
       r.and = { field: af, op, value: v }; }
@@ -1024,6 +1045,7 @@ function importCommands(text) {
   const s = blankState();
   const slots = { 1: Array(MAX_RULES).fill(null), 2: Array(MAX_RULES).fill(null) };
   const errs = []; let n = 0;
+  const SKIPPED = {};   // keeps the ID of a rule that could not be read, so later "enable" lines hit the right rule
   text.split(/\r?\n/).forEach((line, ln) => {
     const toks = line.trim().split(/\s+/).filter(Boolean);
     if (!toks.length || toks[0].toLowerCase() !== 'filter') return;
@@ -1031,19 +1053,22 @@ function importCommands(text) {
     const where = `Line ${ln + 1}`;
     try {
       const a = (toks[k] || '').toLowerCase();
-      if (a === 'set') { const v = toks[k + 2]; if ((toks[k + 1] || '').toLowerCase() !== 'profile' || !['1', '2'].includes(v)) throw 'use "filter set profile 1" or "2"'; s.active = +v; n++; return; }
+      if (a === 'set') { const v = toks[k + 2]; if ((toks[k + 1] || '').toLowerCase() !== 'profile' || !['1', '2'].includes(v) || toks.length > k + 3) throw 'use "filter set profile 1" or "2"'; s.active = +v; n++; return; }
       if (a === 'profile' || a === 'list' || a === 'confirm') return;
       if (a === '1' || a === '2') { p = +a; k++; }
       const cmd = (toks[k] || '').toLowerCase(), rest = toks.slice(k + 1);
-      if (cmd === 'add') { const slot = slots[p].indexOf(null); if (slot < 0) throw `profile ${p} is full (${MAX_RULES} rules)`; slots[p][slot] = parseAdd(rest); }
+      // Same as the repeater: "filter clear 2" is an error, it does not mean profile 2
+      const takes = { clear: 0, mode: 1, enable: 1, disable: 1, del: 1 }[cmd];
+      if (takes !== undefined && rest.length > takes) throw `unexpected "${rest[takes]}" after "${cmd}"` + (a === cmd && ['clear', 'mode'].includes(cmd) && /^[12]$/.test(rest[takes]) ? `. Did you mean "${['filter', rest[takes], cmd, ...rest.slice(0, takes)].join(' ')}"?` : '');
+      if (cmd === 'add') { const slot = slots[p].indexOf(null); if (slot < 0) throw `profile ${p} is full (${MAX_RULES} rules)`; slots[p][slot] = SKIPPED; slots[p][slot] = parseAdd(rest); }
       else if (cmd === 'enable' || cmd === 'disable' || cmd === 'del') {
         const id = rest[0]; if (!/^\d+$/.test(id || '') || +id >= MAX_RULES) throw 'invalid rule ID';
-        if (cmd === 'del') slots[p][+id] = null; else if (slots[p][+id]) slots[p][+id].enabled = cmd === 'enable'; else throw `rule ${id} does not exist`;
+        if (cmd === 'del') slots[p][+id] = null; else if (slots[p][+id] === SKIPPED) return; else if (slots[p][+id]) slots[p][+id].enabled = cmd === 'enable'; else throw `rule ${id} does not exist`;
       }
       else if (cmd === 'edit') {
         const id = rest[0]; if (!/^\d+$/.test(id || '') || +id >= MAX_RULES) throw 'invalid rule ID';
         if (!slots[p][+id]) throw `rule ${id} does not exist`;
-        const nr = parseAdd(rest.slice(1)); nr.enabled = slots[p][+id].enabled; slots[p][+id] = nr;   // keeps on/off state
+        const nr = parseAdd(rest.slice(1)); nr.enabled = !!slots[p][+id].enabled; slots[p][+id] = nr;   // keeps on/off state
       }
       else if (cmd === 'clear') { slots[p].fill(null); s.profiles[p].mode = 'allow'; }
       else if (cmd === 'mode') { const m = (rest[0] || '').toLowerCase(); if (!['allow', 'drop'].includes(m)) throw 'use mode allow or drop'; s.profiles[p].mode = m; }
@@ -1051,7 +1076,7 @@ function importCommands(text) {
       n++;
     } catch (e) { errs.push(`${where}: ${e}`); }
   });
-  [1, 2].forEach((p) => { s.profiles[p].rules = slots[p].filter(Boolean); });
+  [1, 2].forEach((p) => { s.profiles[p].rules = slots[p].filter((r) => r && r !== SKIPPED); });
   s.view = s.active;
   return { s, errs, n };
 }

@@ -166,6 +166,9 @@ void T1000SensorManager::loop() {
 
   _nmea->loop();
 
+  // PowerSaving variant
+  chargeLedTick(); // every loop() iteration for smooth breathing animation
+
   if (millis() > next_gps_update) {
     if (_nmea->isGpsOn() && _nmea->hasValidFix()) {
       node_lat = ((double)_nmea->getLatitude())/1000000.;
