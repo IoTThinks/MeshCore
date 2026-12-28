@@ -71,7 +71,14 @@ void setup() {
 
   if (!radio_init()) {
     MESH_DEBUG_PRINTLN("Radio init failed!");
+#if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
+    // PowerSaving variant
+    // Deep sleep (and reboot) to try again
+    // E.g. The radio failed at a low voltage while the battery was charging
+    board.enterDeepSleep(300);
+#else
     halt();
+#endif
   }
 
   fast_rng.begin(radio_driver.getRngSeed());
