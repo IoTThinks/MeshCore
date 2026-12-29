@@ -145,7 +145,10 @@ void RadioLibWrapper::startRecv() {
   // PowerSaving variant
   int err = startReceiveMode();
   if (err == RADIOLIB_ERR_NONE) {
-    state = STATE_RX;
+    // RXPS may already have raised DIO1, including during a deferred calibration.
+    noInterrupts();
+    state = STATE_RX | (_rx_ps_armed ? (state & STATE_INT_READY) : 0);
+    interrupts();
   } else {
     MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startReceive(%d)", err);
   }
@@ -194,8 +197,8 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     #endif
   }
 
-  if (state != STATE_RX) {
-    // PowerSaving variant
+  // An IRQ after the ready check above belongs to the next poll.
+  if (state == STATE_IDLE) {
     startRecv();
   }
   return len;
