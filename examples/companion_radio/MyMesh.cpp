@@ -2667,6 +2667,22 @@ void MyMesh::loop() {
 }
 
 // PowerSaving variant
+#if defined(BLE_PIN_CODE) && (defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM))
+uint32_t MyMesh::idleDelayMs(uint32_t limit) const {
+  if (isTransmitting() || hasPendingLoopback() ||
+      _prefs.getRadioPrefs()->isRxPowerSavingCalibrationActive()) return 0;
+  // Filtered contacts can advance without producing a BLE write.
+  if (!_cli_rescue && _iter_started && !_serial->isWriteBusy()) return 0;
+  if ((_cli_rescue || _iter_started || _prefs.gps_enabled) && limit > 10) limit = 10;
+  IdleDeadline idle{millis(), limit};
+  // MyMesh constructs its dispatcher with a StaticPoolPacketManager.
+  static_cast<const StaticPoolPacketManager*>(_mgr)->includeDeadlines(idle, nextTxTime());
+  if (dirty_contacts_expiry) idle.include(dirty_contacts_expiry);
+  if (sendTimeout()) idle.include(sendTimeout());
+  return idle.remaining;
+}
+#endif
+
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
   return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0 || isTransmitting() || _prefs.getRadioPrefs()->isRxPowerSavingCalibrationActive();

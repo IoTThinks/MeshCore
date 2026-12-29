@@ -1,4 +1,5 @@
 #include "SerialBLEInterface.h"
+#include <helpers/CompanionWake.h>
 #include <stdio.h>
 #include <string.h>
 #include "ble_gap.h"
@@ -30,6 +31,7 @@ void SerialBLEInterface::onConnect(uint16_t connection_handle) {
     instance->_conn_handle = connection_handle;
     instance->_isDeviceConnected = false;
     instance->clearBuffers();
+    CompanionWake::signal();
   }
 }
 
@@ -40,6 +42,7 @@ void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason
       instance->_conn_handle = BLE_CONN_HANDLE_INVALID;
       instance->_isDeviceConnected = false;
       instance->clearBuffers();
+      CompanionWake::signal();
     }
   }
 }
@@ -72,6 +75,7 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
     } else {
       BLE_DEBUG_PRINTLN("onSecured: ignoring stale/duplicate callback");
     }
+    CompanionWake::signal();
   }
 }
 
@@ -399,6 +403,7 @@ void SerialBLEInterface::onBleUartRX(uint16_t conn_handle) {
     instance->bleuart.readBytes(instance->recv_queue[instance->recv_queue_len].buf, read_len);
     instance->recv_queue_len++;
   }
+  CompanionWake::signal();
 }
 
 bool SerialBLEInterface::isConnected() const {
@@ -406,6 +411,15 @@ bool SerialBLEInterface::isConnected() const {
 }
 
 // PowerSaving variant
+uint32_t SerialBLEInterface::idleDelayMs(uint32_t limit) const {
+  if (!_isEnabled) return limit;
+  if (recv_queue_len || (!_isDeviceConnected && Bluefruit.connected())) return 0;
+  if (!send_queue_len) return limit;
+  uint32_t elapsed = millis() - _last_retry_attempt;
+  if (!_last_retry_attempt || elapsed >= BLE_RETRY_THROTTLE_MS) return 0;
+  return min(limit, BLE_RETRY_THROTTLE_MS - elapsed);
+}
+
 bool SerialBLEInterface::isReadBusy() const {
   return (recv_queue_len > 0);
 }

@@ -1,4 +1,5 @@
 #include "UITask.h"
+#include <helpers/IdleDeadline.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include <time.h>
@@ -1081,6 +1082,34 @@ void UITask::shutdown(bool restart){
     _board->powerOff();
   }
 }
+
+#if defined(ESP32_PLATFORM) && defined(BLE_PIN_CODE)
+uint32_t UITask::idleDelayMs(uint32_t limit) {
+#if UI_HAS_JOYSTICK || defined(PIN_USER_BTN_ANA) || defined(UI_HAS_ROTARY_INPUT) || defined(UI_HAS_NAV_INPUT) || defined(BACKLIGHT_BTN)
+  limit = min(limit, uint32_t(10));
+#elif defined(PIN_USER_BTN)
+  if (user_btn.hasPendingClick()) limit = min(limit, uint32_t(10));
+#endif
+#ifdef PIN_BUZZER
+  if (buzzer.isPlaying()) limit = min(limit, uint32_t(10));
+#endif
+#ifdef PIN_VIBRATION
+  if (vibration.isVibrating()) limit = min(limit, uint32_t(10));
+#endif
+  IdleDeadline idle{millis(), limit};
+#ifdef PIN_STATUS_LED
+  idle.include((uint32_t)next_led_change + 1U);
+#endif
+  if (_display && _display->isOn()) {
+    if (curr) idle.include(_next_refresh);
+    if (_node_prefs->ui_auto_off_delay) idle.include(_auto_off);
+  }
+#ifdef AUTO_SHUTDOWN_MILLIVOLTS
+  idle.include(next_batt_chck);
+#endif
+  return idle.remaining;
+}
+#endif
 
 bool UITask::isButtonPressed() const {
 #ifdef PIN_USER_BTN

@@ -30,4 +30,5 @@ public:
   void cancelClick();  // suppress next BUTTON_EVENT_CLICK (if already in DOWN state)
   uint8_t getPin() { return _pin; }
   bool isPressed() const;
+  bool hasPendingClick() const { return down_at || _pending_click; }
 };

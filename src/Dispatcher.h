@@ -137,6 +137,7 @@ class Dispatcher {
   void updateTxBudget();
 
 protected:
+  unsigned long nextTxTime() const { return next_tx_time; }
   PacketManager* _mgr;
   Radio* _radio;
   MillisecondClock* _ms;
