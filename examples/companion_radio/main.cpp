@@ -219,6 +219,9 @@ void setup() {
     prefix = "";
     ble_name = the_mesh.getNodePrefs()->ble_name;
   }
+#if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
+  bluetooth_interface.setTxPower(the_mesh.getNodePrefs()->ble_tx_dbm);
+#endif
   bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
 #if defined(NRF52_PLATFORM)
   // Stop Bluefruit's blink timer before advertising starts.

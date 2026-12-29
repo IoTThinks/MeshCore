@@ -166,7 +166,7 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
     BLE_DEBUG_PRINTLN("Failed to set PPCP: %lu", err_code);
   }
   
-  Bluefruit.setTxPower(BLE_TX_POWER);
+  Bluefruit.setTxPower(_tx_dbm);
   Bluefruit.setName(dev_name);
 
   Bluefruit.Security.setMITM(true);

@@ -107,6 +107,7 @@ public:
    * @param pin_code   the BLE security pin
    */
   void begin(const char* prefix, char* name, uint32_t pin_code);
+  void setTxPower(int8_t dbm) { _tx_dbm = dbm; }
 
   // BaseSerialInterface methods
   void enable() override;

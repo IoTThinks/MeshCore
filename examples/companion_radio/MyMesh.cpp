@@ -942,6 +942,19 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   // _prefs.radio_fem_rxps = 1; // Coming soon
 }
 
+static bool validBlePower(long dbm) {
+#if defined(NRF52_PLATFORM)
+  if (dbm == -40 || (dbm >= -20 && dbm <= 4 && dbm % 4 == 0) || dbm == 3) return true;
+#if defined(NRF52840_XXAA) || defined(NRF52833_XXAA)
+  return dbm == 2 || (dbm >= 5 && dbm <= 8);
+#else
+  return false;
+#endif
+#else
+  return dbm >= -12 && dbm <= 9 && dbm % 3 == 0;
+#endif
+}
+
 void MyMesh::begin() {
   BaseChatMesh::begin();
 
@@ -982,6 +995,7 @@ void MyMesh::begin() {
   sensors.node_lon = _prefs.node_lon;
 
   // sanitise bad pref values
+  if (!validBlePower(_prefs.ble_tx_dbm)) _prefs.ble_tx_dbm = BLE_TX_POWER;
   _prefs.rx_delay_base = constrain(_prefs.rx_delay_base, 0, 20.0f);
   _prefs.tx_delay_factor = constrain(_prefs.tx_delay_factor, 0, 2.0f);
   _prefs.direct_tx_delay_factor = constrain(_prefs.direct_tx_delay_factor, 0, 2.0f);
@@ -2162,6 +2176,24 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
     return true;
   }
+#if defined(BLE_PIN_CODE) && (defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM))
+  if (strcmp(command, "get ble.power") == 0) {
+    sprintf(reply, "> %d dBm", _prefs.ble_tx_dbm);
+    return true;
+  }
+  if (strncmp(command, "set ble.power ", 14) == 0) {
+    char* end;
+    long dbm = strtol(command + 14, &end, 10);
+    if (end == command + 14 || *end || !validBlePower(dbm)) {
+      strcpy(reply, "Error, unsupported BLE power");
+      return true;
+    }
+    _prefs.ble_tx_dbm = dbm;
+    savePrefs();
+    sprintf(reply, "> BLE power %d dBm (reboot to apply)", _prefs.ble_tx_dbm);
+    return true;
+  }
+#endif
   if (strcmp(command, "set ble.name") == 0) {
     _prefs.ble_name[0] = 0;
     savePrefs();

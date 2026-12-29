@@ -5,6 +5,10 @@
 #include <helpers/CommonGpsPrefs.h>
 #include <helpers/DynamicConfigSerializer.h>
 
+#ifndef BLE_TX_POWER
+#define BLE_TX_POWER 0
+#endif
+
 #define TELEM_MODE_DENY            0
 #define TELEM_MODE_ALLOW_FLAGS     1     // use contact.flags
 #define TELEM_MODE_ALLOW_ALL       2
@@ -32,6 +36,7 @@ public:
   float direct_tx_delay_factor = 0;
   uint32_t ble_pin = 0;
   char ble_name[32] = {0};
+  int8_t ble_tx_dbm = BLE_TX_POWER;
   uint8_t  advert_loc_policy = 0;
   uint8_t  buzzer_quiet = 0;
   uint8_t  vibe_quiet = 0;
@@ -250,6 +255,7 @@ private:
       def("defs_nm", _parent->default_scope_name, sizeof(_parent->default_scope_name));
       def("defs_key", (void *) _parent->default_scope_key, sizeof(_parent->default_scope_key));
       def("pin", _parent->ble_pin);
+      def("ble_dbm", _parent->ble_tx_dbm);
       def("ble_name", _parent->ble_name, sizeof(_parent->ble_name));
       def("buzz_q", _parent->buzzer_quiet);
       def("vibe_q", _parent->vibe_quiet);
