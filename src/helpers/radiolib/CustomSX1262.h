@@ -168,7 +168,21 @@ class CustomSX1262 : public SX1262 {
     // RadioLib's persistent gain setter replaces the entire retention list.
     // applyAgcLockupFix() retains gain and the selected register together.
     int16_t setRxBoostedGainMode(bool enabled, bool persist = true) {
-      return SX1262::setRxBoostedGainMode(enabled, persist && !SX126X_REGISTER_PATCH);
+      // RadioLib caches the request before writing and does not check the gain.
+      const bool previous = rxBoostedGainMode;
+      const uint8_t expected = enabled ? RADIOLIB_SX126X_RX_GAIN_BOOSTED : RADIOLIB_SX126X_RX_GAIN_POWER_SAVING;
+      int16_t state = RADIOLIB_ERR_SPI_WRITE_FAILED;
+      for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+        state = SX1262::setRxBoostedGainMode(enabled, persist && !SX126X_REGISTER_PATCH);
+        if (state) continue;
+        uint8_t gain = 0;
+        state = readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
+        if (state) continue;
+        if (gain == expected) return RADIOLIB_ERR_NONE;
+        state = RADIOLIB_ERR_SPI_WRITE_FAILED;
+      }
+      rxBoostedGainMode = previous;
+      return state;
     }
 
     // Patch 2 uses the STM32WL workaround. Patch 1 sets bit 0 of 0x08B5.
@@ -303,7 +317,10 @@ class CustomSX1262 : public SX1262 {
 
     bool getRxBoostedGainMode() {
       uint8_t rxGain = 0;
-      readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &rxGain, 1);
-      return (rxGain == RADIOLIB_SX126X_RX_GAIN_BOOSTED);
+      // A failed read before AGC reset must not silently disable boost.
+      if (readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &rxGain, 1)) return rxBoostedGainMode;
+      if (rxGain == RADIOLIB_SX126X_RX_GAIN_BOOSTED) return true;
+      if (rxGain == RADIOLIB_SX126X_RX_GAIN_POWER_SAVING) return false;
+      return rxBoostedGainMode;
     }
 };
