@@ -7,11 +7,43 @@
 #include "RXPowerSaving.h"   // MC_TCXO_DELAY_US
 #include "SX1262RxPowerSaving.h"   // SX1262SymbolTimeout
 
+#ifndef SX126X_REGISTER_PATCH
+  #define SX126X_REGISTER_PATCH 2
+#endif
+
 class CustomSX1262 : public SX1262 {
   uint32_t _preambleMillis = 66;
   uint32_t _maxPayloadMillis = 3934;
   uint32_t _activityAt = 0;
   bool _headerSeen = false;
+
+#if SX126X_REGISTER_PATCH
+  bool _agcRetained = false;
+
+  // Semtech's retention list holds four big-endian addresses after the count.
+  // Keep other entries and only publish a larger count after verifying the data.
+  bool retainGainAndAgc(uint16_t reg) {
+    constexpr uint16_t base = RADIOLIB_SX126X_REG_RX_GAIN_RETENTION_0;
+    uint8_t list[9], check[9];
+    if (readRegister(base, list, sizeof(list)) || list[0] > 4) return false;
+    const uint8_t oldCount = list[0];
+    const uint16_t required[] = {RADIOLIB_SX126X_REG_RX_GAIN, reg};
+    for (uint16_t addr : required) {
+      uint8_t i = 0;
+      while (i < list[0] && (list[1 + 2*i] << 8 | list[2 + 2*i]) != addr) ++i;
+      if (i < list[0]) continue;
+      if (i == 4) return false;
+      list[1 + 2*i] = addr >> 8;
+      list[2 + 2*i] = addr & 0xFF;
+      ++list[0];
+    }
+    if (list[0] == oldCount) return true;
+    const uint8_t offset = 1 + 2*oldCount, size = 2*(list[0] - oldCount);
+    if (writeRegister(base + offset, list + offset, size) ||
+        readRegister(base + offset, check, size) || memcmp(list + offset, check, size)) return false;
+    return !writeRegister(base, list, 1) && !readRegister(base, check, 1) && check[0] == list[0];
+  }
+#endif
 
   public:
     // PowerSaving variant
@@ -126,17 +158,30 @@ class CustomSX1262 : public SX1262 {
       setRfSwitchPins(SX126X_RXEN, SX126X_TXEN);
   #endif 
 
-  // for improved RX with Heltec v4
-  #ifdef SX126X_REGISTER_PATCH
-    uint8_t r_data = 0;
-    readRegister(0x8B5, &r_data, 1);
-    r_data |= 0x01;
-    writeRegister(0x8B5, &r_data, 1);
-  #endif
+      applyAgcLockupFix();
 
       MESH_DEBUG_PRINTLN("SX1262 status=0x%02X device_errors=0x%04X", getStatus(), getDeviceErrors());
 
       return true;  // success
+    }
+
+    // RadioLib's persistent gain setter replaces the entire retention list.
+    // applyAgcLockupFix() retains gain and the selected register together.
+    int16_t setRxBoostedGainMode(bool enabled, bool persist = true) {
+      return SX1262::setRxBoostedGainMode(enabled, persist && !SX126X_REGISTER_PATCH);
+    }
+
+    // Patch 2 uses the STM32WL workaround. Patch 1 sets bit 0 of 0x08B5.
+    void applyAgcLockupFix() {
+    #if SX126X_REGISTER_PATCH
+      constexpr uint16_t reg = SX126X_REGISTER_PATCH == 2 ? 0x08A3 : 0x08B5;
+      uint8_t value, check;
+      _agcRetained = false;
+      if (readRegister(reg, &value, 1)) return;
+      value = SX126X_REGISTER_PATCH == 2 ? (value & 1) : (value | 1);
+      if (writeRegister(reg, &value, 1) || readRegister(reg, &check, 1) || check != value) return;
+      _agcRetained = retainGainAndAgc(reg);
+    #endif
     }
 
     int16_t startReceive() override {
@@ -153,6 +198,13 @@ class CustomSX1262 : public SX1262 {
                                   uint8_t symbolTimeout = 0) {
       int16_t state = standby();
       RADIOLIB_ASSERT(state);
+    #if SX126X_REGISTER_PATCH
+      // Retry a failed setup within the wrapper's bounded RXPS arm attempts.
+      if (!_agcRetained) {
+        applyAgcLockupFix();
+        if (!_agcRetained) return RADIOLIB_ERR_SPI_WRITE_FAILED;
+      }
+    #endif
       state = setRxSymbolTimeout(symbolTimeout);
       RADIOLIB_ASSERT(state);
       state = SX1262::startReceiveDutyCycle(rxPeriod, sleepPeriod, irqFlags, irqMask);
