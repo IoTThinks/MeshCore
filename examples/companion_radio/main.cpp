@@ -377,9 +377,8 @@ void loop() {
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #elif defined(ESP32_PLATFORM)
   #if defined(BLE_PIN_CODE)
-      if (!bluetooth_interface.isReadBusy() && !bluetooth_interface.isWriteBusy()) { // BLE is not busy
-        vTaskDelay(pdMS_TO_TICKS(10));                                               // attempt to sleep
-      }
+      unsigned long delay_ms = bluetooth_interface.idleDelayMs(10);
+      if (delay_ms) vTaskDelay(pdMS_TO_TICKS(delay_ms));
   #elif defined(ENABLE_USB_INTERFACE)
     if (!PowerSaving::hasUsbPendingWork() && 
         !usb_serial_interface.isReadBusy() && !usb_serial_interface.isWriteBusy()) {
