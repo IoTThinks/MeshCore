@@ -63,17 +63,20 @@ void SerialBLEInterface::pollConnParams() {
   if (!_isDeviceConnected) return;
   uint32_t now = millis();
   uint32_t quiet = now - _last_input;
-  if (quiet >= 3000) _profile = Idle;
+  if (BLE_EXTENDED_IDLE_SECONDS && quiet >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) _profile = Extended;
+  else if (_profile == Sync && quiet >= 3000) _profile = Idle;
   if (quiet >= 2000) _burst = 0;
   if (recv_queue_len) {  // Only count frames from the phone.
     _last_input = now;
-    if (_profile == Idle && ++_burst >= 3) _profile = Sync;
+    if (_profile == Extended || (_profile == Idle && ++_burst >= 3)) _profile = Sync;
   }
   if (_profile == _requested || (_retries && now - _last_request < 500)) return;
 
   // NULL requests the sync timing configured in the PPCP.
   const ble_gap_conn_params_t idle = {48, 60, 4, 400};  // 60-75 ms
-  uint32_t result = sd_ble_gap_conn_param_update(_conn_handle, _profile == Idle ? &idle : nullptr);
+  const ble_gap_conn_params_t extended = {60, 72, 4, 400};  // 75-90 ms
+  const auto* params = _profile == Extended ? &extended : _profile == Idle ? &idle : nullptr;
+  uint32_t result = sd_ble_gap_conn_param_update(_conn_handle, params);
   if (result == NRF_ERROR_BUSY && _retries < 3) {
     _last_request = now;
     _retries++;
