@@ -415,7 +415,15 @@ void loop() {
 #endif
     limit = the_mesh.idleDelayMs(limit);
     if (!the_mesh.isCLIRescue()) limit = bluetooth_interface.idleDelayMs(limit);
+#ifdef ENABLE_FEM_RXPS_GATE
+    const bool gate = !poll && limit >= 10 && radio_driver.isInRecvMode();
+    if (gate) board.onBeforeLightSleep();
+#endif
     CompanionWake::wait(limit);
+#ifdef ENABLE_FEM_RXPS_GATE
+    // Automatic light sleep may split one wait into several sleeps.
+    if (gate) board.onAfterLightSleep(true);
+#endif
 #elif defined(NRF52_PLATFORM) && defined(BLE_PIN_CODE)
     // Keep button and sensor polling bounded even with no radio activity.
     uint32_t limit = the_mesh.idleDelayMs(12);

@@ -33,6 +33,12 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 bool radio_init() {
   // PowerSaving variant
 #ifdef ENABLE_FEM_RXPS_GATE
+#if defined(BLE_PIN_CODE)
+  // GPIO2 also identifies the FEM. Only select it after board.begin() has sampled it.
+  if (board.loRaFEMControl.getFEMType() == GC1109_PA) {
+    board.femRxpsGate().useRxEnablePin(P_LORA_GC1109_PA_EN);
+  }
+#endif
   board.femRxpsGate().setArmedProbe([] { return radio_driver.getRxPowerSavingStatus().armed; });
 #endif
   fallback_clock.begin();
