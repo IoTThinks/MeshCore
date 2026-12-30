@@ -68,7 +68,7 @@ void SerialBLEInterface::pollConnParams() {
   if (quiet >= 2000) _burst = 0;
   if (recv_queue_len) {  // Only count frames from the phone.
     _last_input = now;
-    if (_profile == Extended || (_profile == Idle && ++_burst >= 3)) _profile = Sync;
+    if (++_burst >= 3) _profile = Sync;
   }
   if (_profile == _requested || (_retries && now - _last_request < 500)) return;
 
