@@ -162,7 +162,12 @@ void SerialBLEInterface::pollConnParams() {
   if (BLE_EXTENDED_IDLE_SECONDS && quiet_ms >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) {
     _extended = true;
     _fast = false;
+#if CONFIG_IDF_TARGET_ESP32S3
+    // Fewer modem wakes on S3, with at most 360 ms between idle events.
+    pServer->updateConnParams(_peer_bda, 132, 144, 1, 400);  // 165-180 ms, 4 s timeout
+#else
     pServer->updateConnParams(_peer_bda, 60, 72, 4, 400);  // 75-90 ms, 4 s timeout
+#endif
     return;
   }
   if (_fast) {
