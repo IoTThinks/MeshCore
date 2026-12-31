@@ -72,7 +72,7 @@ public:
     void stop() override {
         digitalWrite(GPS_VRTC_EN, HIGH);
         digitalWrite(GPS_RTC_INT, LOW);
-        enterBackupSleep();
+        if (NmeaGpsDriver::isActive()) enterBackupSleep();
         digitalWrite(GPS_EN, LOW);
         NmeaGpsDriver::stop();
     }
