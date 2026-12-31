@@ -111,6 +111,7 @@ public:
   bool isSendComplete() override;
   void onSendFinished() override;
   bool isInRecvMode() const override;
+  bool needsFrequentPolling() const;
   bool isChannelActive();
 
   // PowerSaving variant

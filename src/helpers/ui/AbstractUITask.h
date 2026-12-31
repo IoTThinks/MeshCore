@@ -31,6 +31,10 @@ protected:
   }
 
 public:
+#if defined(ESP32_PLATFORM) && defined(BLE_PIN_CODE)
+  // Legacy UIs poll their buttons and peripherals.
+  uint32_t idleDelayMs(uint32_t limit) const { return min(limit, uint32_t(10)); }
+#endif
   bool hasConnection() const { return _interfaceManager->isConnected(); }
   uint16_t getBattMilliVolts() const { return _board->getBattMilliVolts(); }
   bool isBluetoothEnabled() const { return _interfaceManager->isBluetoothEnabled(); }
