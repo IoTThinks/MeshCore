@@ -4,6 +4,7 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
+#include <atomic>
 #include <BLE2902.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -12,7 +13,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLEServer *pServer;
   BLEService *pService;
   BLECharacteristic * pTxCharacteristic;
-  bool deviceConnected;
+  std::atomic<bool> deviceConnected{false};
   bool oldDeviceConnected;
   bool _isEnabled;
   uint16_t last_conn_id;

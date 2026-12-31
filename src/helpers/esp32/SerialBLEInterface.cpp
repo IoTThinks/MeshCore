@@ -199,13 +199,13 @@ bool SerialBLEInterface::onSecurityRequest() {
 void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
   if (cmpl.success) {
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Success");
-    deviceConnected = true;
 
     // PowerSaving variant
     // Start on the fast profile so the app's first sync is quick; the link
     // drops to the idle profile once it goes quiet (see pollConnParams).
     _last_activity = millis();
     setFastProfile(_conn_ms && _sync_ms);
+    deviceConnected = true;
   } else {
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Failure*");
 
@@ -245,6 +245,7 @@ void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
 void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gatts_cb_param_t* param) {
   uint8_t* rxValue = pCharacteristic->getData();
   int len = pCharacteristic->getLength();
+  if (!len) return;
 
   if (len > MAX_FRAME_SIZE) {
     BLE_DEBUG_PRINTLN("ERROR: onWrite(), frame too big, len=%d", len);
@@ -252,9 +253,6 @@ void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gat
     Frame frame = {};
     frame.len = len;
     memcpy(frame.buf, rxValue, len);
-
-    // PowerSaving variant
-    noteActivity();
 
     if (xQueueSend(recv_queue, &frame, 0) != pdTRUE) {
       BLE_DEBUG_PRINTLN("ERROR: onWrite(), recv_queue is full!");
@@ -352,6 +350,8 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
   Frame frame;
   if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
+    // Count accepted frames on the same task that polls the idle timer.
+    if (deviceConnected) noteActivity();
     memcpy(dest, frame.buf, frame.len);
     BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
     return frame.len;
