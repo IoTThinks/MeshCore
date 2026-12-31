@@ -57,16 +57,28 @@ void setup() {
 
 #ifdef DISPLAY_CLASS
   if (display.begin()) {
-    display.startFrame();
-    display.setCursor(0, 0);
-    display.print("Please wait...");
-    display.endFrame();
+    // PowerSaving variant
+    if (PowerSaving::wasLowVoltageReset()) {
+      display.turnOff();   // PowerSaving variant: brownout boot starts in Suspend: screen off
+    } else {
+      display.startFrame();
+      display.setCursor(0, 0);
+      display.print("Please wait...");
+      display.endFrame();
+    }
   }
 #endif
 
   if (!radio_init()) {
     MESH_DEBUG_PRINTLN("Radio init failed!");
+#if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
+    // PowerSaving variant
+    // Deep sleep (and reboot) to try again
+    // E.g. The radio failed at a low voltage while the battery was charging
+    board.enterDeepSleep(300);
+#else
     halt();
+#endif
   }
 
   fast_rng.begin(radio_driver.getRngSeed());
@@ -110,6 +122,9 @@ void setup() {
 
   the_mesh.begin(fs);
 
+  // PowerSaving variant: batcontrol - apply the battery level now, from one reading
+  PowerSaving::applyBatControl(&board, true);
+
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #endif
@@ -120,7 +135,10 @@ void setup() {
 
   // send out initial zero hop Advertisement to the mesh
 #if ENABLE_ADVERT_ON_BOOT == 1
-  the_mesh.sendSelfAdvertisement(16000, false);
+  // PowerSaving variant: batcontrol - no advert on boot below suspend-mV (not in Normal level)
+  if (!PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) {
+    the_mesh.sendSelfAdvertisement(16000, false);
+  }
 #endif
 
   board.onBootComplete();

@@ -2,6 +2,7 @@
 #include "target.h"
 #include <Arduino.h>
 #include <helpers/CommonCLI.h>
+#include <helpers/PowerSaving.h>   // PowerSaving variant
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -34,7 +35,12 @@ void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* fi
   _auto_off = millis() + AUTO_OFF_MILLIS;
   _started_at = millis();
   _node_prefs = node_prefs;
-  _display->turnOn();
+  // PowerSaving variant: batcontrol - battery below suspend-mV, keep the display off (the button still turns it on)
+  if (PowerSaving::isBatConLevelUpTo(PowerSaving::BAT_CON_SUSPEND)) {
+    _display->turnOff();
+  } else {
+    _display->turnOn();
+  }
 
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
   user_btn.begin();
