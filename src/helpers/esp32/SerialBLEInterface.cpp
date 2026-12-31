@@ -109,6 +109,15 @@ void SerialBLEInterface::applyConnParams() {
   uint16_t interval_ms = _fast ? _sync_ms : _conn_ms;
   uint8_t latency = _fast ? 0 : _conn_latency;
   if (!interval_ms) return;
+  if (_extended) {
+#if CONFIG_IDF_TARGET_ESP32S3
+    interval_ms = 165;   // Up to 360 ms between idle events.
+    latency = 1;
+#else
+    interval_ms = 75;
+    latency = 4;
+#endif
+  }
 
   // Ask for a min/max window rather than min == max: Apple's accessory rules
   // require max >= min + 15 ms, and a request that breaks them can be dropped
@@ -125,6 +134,28 @@ void SerialBLEInterface::applyConnParams() {
   if (timeout < 400) timeout = 400;
   if (timeout > 600) timeout = 600;
 
+#if CONFIG_IDF_TARGET_ESP32S3
+  // Bluedroid can time out on duplicate updates or reject a burst request
+  // while a previous change is in flight. Keep only the latest target.
+  esp_gap_conn_params_t actual{};
+  const bool valid = esp_ble_get_current_conn_params(_peer_bda, &actual) == ESP_OK;
+  const uint32_t now = millis();
+  auto matches = [&](uint16_t low, uint8_t skip) {
+    return valid && actual.interval >= low && actual.interval <= low + (max_interval - min_interval)
+        && actual.latency == skip;
+  };
+  if (_pending_min && now - _requested_at < 8000 && !matches(_pending_min, _pending_latency)) {
+    _params_deferred = _pending_min != min_interval || _pending_latency != latency;
+    _checked_at = now;
+    return;
+  }
+  _params_deferred = false;
+  _pending_min = 0;
+  if (matches(min_interval, latency)) return;
+  _pending_min = min_interval;
+  _pending_latency = latency;
+  _requested_at = now;
+#endif
   pServer->updateConnParams(_peer_bda, min_interval, max_interval, latency, timeout);
 }
 
@@ -157,17 +188,16 @@ void SerialBLEInterface::noteActivity() {
 void SerialBLEInterface::pollConnParams() {
   if (!deviceConnected || !_conn_ms || !_sync_ms) return;
 
+#if CONFIG_IDF_TARGET_ESP32S3
+  // Recheck on an ordinary loop pass without waking the CPU for it.
+  if (_params_deferred && millis() - _checked_at >= 100) applyConnParams();
+#endif
   unsigned long quiet_ms = millis() - _last_activity;
   if (_extended) return;
   if (BLE_EXTENDED_IDLE_SECONDS && quiet_ms >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) {
     _extended = true;
     _fast = false;
-#if CONFIG_IDF_TARGET_ESP32S3
-    // Fewer modem wakes on S3, with at most 360 ms between idle events.
-    pServer->updateConnParams(_peer_bda, 132, 144, 1, 400);  // 165-180 ms, 4 s timeout
-#else
-    pServer->updateConnParams(_peer_bda, 60, 72, 4, 400);  // 75-90 ms, 4 s timeout
-#endif
+    applyConnParams();
     return;
   }
   if (_fast) {
@@ -209,6 +239,10 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
     // Start on the fast profile so the app's first sync is quick; the link
     // drops to the idle profile once it goes quiet (see pollConnParams).
     _last_activity = millis();
+#if CONFIG_IDF_TARGET_ESP32S3
+    _pending_min = 0;
+    _params_deferred = false;
+#endif
     setFastProfile(_conn_ms && _sync_ms);
     deviceConnected = true;
   } else {

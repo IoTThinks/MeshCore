@@ -40,6 +40,13 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   unsigned long _last_activity;
   bool _extended = false;
   esp_bd_addr_t _peer_bda;
+#if CONFIG_IDF_TARGET_ESP32S3
+  uint16_t _pending_min = 0;
+  uint8_t _pending_latency = 0;
+  bool _params_deferred = false;
+  uint32_t _requested_at = 0;
+  uint32_t _checked_at = 0;
+#endif
 
   void applyConnParams();
   void setFastProfile(bool fast);
