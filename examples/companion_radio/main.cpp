@@ -404,7 +404,7 @@ void loop() {
     uint32_t limit = poll ? 10 : 100;
 #if ESP32_HW_USB_CDC && CONFIG_PM_ENABLE && CONFIG_FREERTOS_USE_TICKLESS_IDLE
     // RXPS runs on the radio. An IRQ, a BLE event or an earlier deadline ends the wait.
-    if (!poll && bluetooth_interface.isEnabled() && !bluetooth_interface.isConnected() &&
+    if (!poll && bluetooth_interface.isEnabled() && !bluetooth_interface.isLinkActive() &&
         radio_driver.getRxPowerSavingStatus().armed) {
       limit = 250;
     }
