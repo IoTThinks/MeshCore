@@ -12,6 +12,8 @@
 #include <Arduino.h>
 #include <MeshCore.h>
 #include <soc/rtc_io_reg.h>
+#include <soc/rtc.h>
+#include <soc/rtc_cntl_reg.h>
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <ulp_common.h>
@@ -41,6 +43,21 @@ class FemRxpsGate {
 
   static bool rtcMemoryAvailable() {
     return reinterpret_cast<uintptr_t>(&_rtc_force_slow_end) <= reinterpret_cast<uintptr_t>(femWord(FEM_ULP_PROG_W));
+  }
+
+  uint32_t period_cycles = 0;
+  uint32_t period_source = 0;
+
+  bool prepareUlpPeriod() {
+    // Setting the period recalibrates the RTC. Reuse it across short waits
+    // while the same slow clock and ULP timer setting are still in effect.
+    const uint32_t source = rtc_clk_slow_freq_get();
+    const uint32_t cycles = REG_GET_FIELD(RTC_CNTL_ULP_CP_TIMER_1_REG, RTC_CNTL_ULP_CP_TIMER_SLP_CYCLE);
+    if (period_cycles && period_source == source && period_cycles == cycles) return true;
+    if (ulp_set_wakeup_period(0, 100) != ESP_OK) return false;
+    period_source = source;
+    period_cycles = REG_GET_FIELD(RTC_CNTL_ULP_CP_TIMER_1_REG, RTC_CNTL_ULP_CP_TIMER_SLP_CYCLE);
+    return true;
   }
 
   void femUlpLoad() {
@@ -128,7 +145,7 @@ public:
         rtc_gpio_set_direction(gate_pin, RTC_GPIO_MODE_OUTPUT_ONLY) != ESP_OK ||
         esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON) != ESP_OK ||
         esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_ON) != ESP_OK ||
-        ulp_set_wakeup_period(0, 100) != ESP_OK) {
+        !prepareUlpPeriod()) {
       failed = true;
       femRxpsRelease(false);
       return;
