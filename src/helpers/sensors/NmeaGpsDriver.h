@@ -344,7 +344,7 @@ public:
     }
 
     int available() {
-        return _hardwareSerial == nullptr ? 0 : _hardwareSerial->available();
+        return _started && _hardwareSerial ? _hardwareSerial->available() : 0;
     }
 
     int read() {
