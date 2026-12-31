@@ -32,6 +32,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   bool _fast;             // currently on the sync profile
   uint8_t _burst;         // frames counted towards the next fast switch
   unsigned long _last_activity;
+  bool _extended = false;
   esp_bd_addr_t _peer_bda;
 
   void applyConnParams();
