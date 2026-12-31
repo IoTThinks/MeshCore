@@ -1795,6 +1795,11 @@ void MyMesh::loop() {
 
   mesh::Mesh::loop();
 
+  // PowerSaving variant
+#if PACKET_FILTER
+  _filter.loop(*_fs);   // roll back an unconfirmed remote filter change after timeout
+#endif
+
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
     uint32_t delay_millis = 0;
