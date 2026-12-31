@@ -9,12 +9,11 @@
 
 #include "FilterParser.h"
 #include "FilterRule.h"
-#include "AdvertThrottle.h"
 #include "helpers/IdentityStore.h"   // defines FILESYSTEM
 
 #include <helpers/ConfigSerializer.h>
 
-// Forward declarations for the CLI and packet checks
+// Forward declarations — full headers are pulled in by MyMesh.h in .cpp files
 namespace mesh { class Packet; }
 struct ClientInfo;
 class RegionMap;
@@ -22,13 +21,14 @@ class RegionMap;
 // Sanity check — rule keys are ra..r? so MAX_FILTER_RULES must fit in a-z
 static_assert(MAX_FILTER_RULES <= 26, "MAX_FILTER_RULES must be <= 26 (key suffix is a single letter)");
 
-// JSON persistence file paths
-#define FILTER_RULES_FILE      "/filter_rules.json"   // current format (two profiles)
-#define FILTER_RULES_FILE_BIN  "/filter_rules.bin"    // legacy binary — migrated on first load
+// JSON persistence file path
+#define FILTER_RULES_FILE      "/filter_rules.json"   // two profiles
 
-// Legacy binary format magic and minimum version
-#define FILTER_FILE_MAGIC      0xFC
-#define FILTER_FILE_VERSION    3
+// Remote changes that can alter how the active profile filters are kept in RAM only
+// until "filter confirm" arrives. Without it they are rolled back after this time.
+#ifndef FILTER_CONFIRM_TIMEOUT_MS
+#define FILTER_CONFIRM_TIMEOUT_MS  (5UL * 60UL * 1000UL)   // 5 minutes
+#endif
 
 // Precomputed rule key table — avoids char[] mutation in structure() loops.
 // Defined in ChannelFilter.cpp to avoid multiple-definition issues.
@@ -58,9 +58,12 @@ protected:
         def("path", _rule->path_hashes, MAX_PATH_HASHES_PER_RULE * MAX_PATH_HASH_SIZE);
         def("pl",   _rule->path_hash_len);
         def("pn",   _rule->path_hash_count);
-        // REPEATER field: source OR-list
+        // Source OR-list (first byte of each id)
         def("src",  _rule->source_hashes, MAX_SOURCE_HASHES);
         def("src_n",_rule->source_hash_count);
+        // Multi-byte source ids: bytes 2..3 per id + id length (absent in old files -> 1 byte)
+        def("srt",  _rule->source_tail, MAX_SOURCE_HASHES * (MAX_SOURCE_ID_SIZE - 1));
+        def("sl",   _rule->source_id_len);
         // SCOPE field: region name
         def("scn",  _rule->scope_name, MAX_SCOPE_NAME_LEN);
         def("en",   _rule->enabled);
@@ -123,9 +126,10 @@ public:
 class ChannelFilter : public ConfigSerializer {
     FilterProfileSerializer _profiles[MAX_FILTER_PROFILES];
     uint8_t                 _active;  // 0-based index of active profile (0 or 1)
-#if PACKET_ADVERT_THROTTLE
-    AdvertThrottle          _adverts;
-#endif
+
+    // Commit-confirm state (RAM only, never serialized)
+    bool                    _pending;            // unsaved remote change waiting for "filter confirm"
+    uint32_t                _confirm_deadline;   // millis() when the pending change is rolled back
 
 protected:
     void structure() override {
@@ -146,6 +150,11 @@ public:
     void load(FILESYSTEM& fs);
     void save(FILESYSTEM& fs) const;
 
+    // Call from the main loop — rolls back an unconfirmed remote change when it times out.
+    void loop(FILESYSTEM& fs);
+    bool isPending() const { return _pending; }
+    uint8_t activeProfileIndex() const { return _active; }
+
     // --- Evaluation ---------------------------------------------------------
 
     // Evaluate active profile against a received packet.
@@ -158,10 +167,6 @@ public:
     // Handle a "filter ..." command string (everything after "filter ").
     // sender == nullptr = local Serial CLI; non-null = remote CLI (paginates).
     void handleCommand(const char* args, char* reply, FILESYSTEM& fs, ClientInfo* sender = nullptr);
-
-#if PACKET_ADVERT_THROTTLE
-    AdvertThrottle& adverts() { return _adverts; }
-#endif
 
     // Rule value formatter — used by formatRuleLine() in ChannelFilter.cpp
     static void formatRuleValue(const FilterRule& rule, char* out, int outlen);
@@ -184,7 +189,12 @@ private:
                      const mesh::Packet* pkt, int16_t rssi) const;
 
     void _listRules(char* reply, uint8_t page, bool is_remote, uint8_t profile_num) const;
-    bool _loadBinary(FILESYSTEM& fs);
+
+    // Commit-confirm helpers
+    bool _commit(FILESYSTEM& fs, bool is_remote, bool affects_active);
+    void _appendPendingNote(char* reply) const;
+    void _rollback(FILESYSTEM& fs);
+    uint32_t _secondsLeft() const;
 };
 
 #endif // PACKET_FILTER

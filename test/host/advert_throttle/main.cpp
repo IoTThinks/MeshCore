@@ -1,6 +1,8 @@
 #include "ChannelFilter.h"
+#include "AdvertThrottle.h"
 #include <Ed25519.h>
 #include <helpers/AdvertDataHelpers.h>
+#include <helpers/ClientACL.h>
 #include <helpers/RegionMap.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
@@ -59,18 +61,33 @@ StaticPoolPacketManager pool(2);
 
 struct Repeater : SimpleMeshTables, Mesh {
   ChannelFilter filter;
+  AdvertThrottle adverts;
   fs::FS& disk;
   bool forward = true, suppress = false;
   unsigned received = 0;
   explicit Repeater(fs::FS& storage) : Mesh(hardware, hardware, hardware, hardware, pool, *this), disk(storage) {
     filter.load(disk);
+    adverts.load(disk, filter.activeProfileIndex());
   }
 
-  string cli(const string& args) {
+  void pollFilters() {
+    filter.loop(disk);
+    adverts.select(filter.activeProfileIndex());
+    adverts.advance(millis());
+  }
+
+  string cli(const string& args, ClientInfo* sender = nullptr) {
     char reply[160] = {};
-    filter.handleCommand(args.c_str(), reply, disk);
+    if (!adverts.handleCommand(args.c_str(), reply, disk)) {
+      filter.handleCommand(args.c_str(), reply, disk, sender);
+      adverts.select(filter.activeProfileIndex());
+    }
     assert(strlen(reply) < 128);
     return reply;
+  }
+  string remote(const string& args) {
+    ClientInfo sender{};
+    return cli(args, &sender);
   }
   void ok(const string& args) { assert(cli(args).find("OK") == 0); }
   void error(const string& args) { assert(cli(args).find("Err - ") == 0); }
@@ -79,7 +96,7 @@ struct Repeater : SimpleMeshTables, Mesh {
   // by 'forward'. Use Mesh's actual duplicate, signature and routing checks.
   bool allowPacketForward(const Packet* p) override {
     if (!forward) return false;
-    if (p->isRouteFlood() && p->getPayloadType() == PAYLOAD_TYPE_ADVERT) return filter.adverts().allow(*p, hardware);
+    if (p->isRouteFlood() && p->getPayloadType() == PAYLOAD_TYPE_ADVERT) return adverts.allow(*p, hardware);
     return true;
   }
   uint32_t getRetransmitDelay(const Packet*) override { return 0; }
@@ -180,7 +197,7 @@ void timeWindows() {
     const uint32_t start = UINT32_MAX - 2 * SLICE;
     g_mock_millis = start;
     Repeater r(disk);
-    AdvertThrottle& a = r.filter.adverts();
+    AdvertThrottle& a = r.adverts;
     const uint32_t window = hours * 4 * SLICE;
     r.ok(STATUS + " client " + std::to_string(hours));
     r.ok(STATUS + " infra " + std::to_string(2 * hours));
@@ -222,7 +239,7 @@ void liveStats() {
   Repeater r(disk);
   r.ok(STATUS + " client 3");
   r.ok(STATUS + " infra 6");
-  auto& a = r.filter.adverts();
+  auto& a = r.adverts;
   Packet p = advert(ADV_TYPE_CHAT);
   p.header = (PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT) | ROUTE_TYPE_TRANSPORT_FLOOD;
   p.path_len = (2 << 6) | 2;  // Two 3-byte hashes.
@@ -261,8 +278,8 @@ void activeRounding() {
   memset(i.payload, 0, PUB_KEY_SIZE);
   for (unsigned key = 0; key < 200; ++key) {
     c.payload[0] = i.payload[0] = key;
-    if (key < 44) r.filter.adverts().allow(c, hardware);
-    r.filter.adverts().allow(i, hardware);
+    if (key < 44) r.adverts.allow(c, hardware);
+    r.adverts.allow(i, hardware);
   }
   // 185 of 344 client bits and 780 of 1368 infra bits are set.
   string stats = r.cli(STATS);
@@ -278,7 +295,7 @@ void saturatedSlice() {
   Packet p = advert(ADV_TYPE_CHAT);
   for (uint32_t key = 0; key < 2048; ++key) {
     memcpy(p.payload, &key, sizeof(key));
-    r.filter.adverts().allow(p, hardware);
+    r.adverts.allow(p, hardware);
   }
   assert(r.cli(STATS).find("client active=? ") != string::npos);
   g_mock_millis += 48 * SLICE;
@@ -300,7 +317,7 @@ void commandsAndProfiles() {
   r.ok("1  ratelimit\tADVERT  client  6  ");
   r.ok(STATUS + " infra 24");
   Packet client = advert(ADV_TYPE_CHAT), infra = advert(ADV_TYPE_REPEATER);
-  auto& a = r.filter.adverts();
+  auto& a = r.adverts;
   assert(a.allow(client, hardware) && a.allow(infra, hardware));
   r.ok("2 " + STATUS + " infra 6");
   assert(r.cli("2 " + STATS) == "advert p2 inactive");
@@ -333,12 +350,87 @@ void commandsAndProfiles() {
   Repeater reboot(disk);
   assert(reboot.cli(STATUS) == "advert p2* client=2/12h infra=1/6h storage=ok");
   assert(reboot.filter.evaluate(&infra, -40));
-  assert(reboot.filter.adverts().allow(infra, hardware));
+  assert(reboot.adverts.allow(infra, hardware));
   reboot.ok("set profile 1");
   assert(reboot.cli(STATUS) == "advert p1* client=2/3h infra=1/24h storage=ok");
   assert(!reboot.filter.evaluate(&infra, -40));
   assert(reboot.cli(STATS) == EMPTY);
-  assert(reboot.filter.adverts().allow(infra, hardware));
+  assert(reboot.adverts.allow(infra, hardware));
+}
+
+void remoteProfileChanges() {
+  fs::FS disk;
+  g_mock_millis = UINT32_MAX - FILTER_CONFIRM_TIMEOUT_MS / 2;
+  Repeater r(disk);
+  const string first = "advert p1* client=2/12h infra=off storage=ok";
+  const string second = "advert p2* client=off infra=1/6h storage=ok";
+  assert(r.remote(STATUS + " client 12") == "OK");
+  assert(r.remote("2 " + STATUS + " infra 6") == "OK");
+  assert(!r.filter.isPending() && !disk.exists(FILTER_RULES_FILE));
+  assert(r.remote("confirm") == "Err - nothing to confirm");
+  assert(Repeater(disk).cli(STATUS) == first);
+
+  // The pending profile applies to adverts, but saving a limit must neither
+  // confirm the switch nor extend the deadline, even across millis() wrap.
+  assert(r.remote("set profile 2").find("filter confirm") != string::npos);
+  assert(r.filter.isPending() && r.remote(STATUS) == second);
+  g_mock_millis += FILTER_CONFIRM_TIMEOUT_MS - 1;
+  disk.writeLimit = 0;
+  assert(r.remote(STATUS + " infra off") == "Err - advert save failed");
+  assert(r.filter.isPending() && r.remote(STATUS) == second);
+  disk.writeLimit = SIZE_MAX;
+  assert(r.remote(BURST + " infra 3 15") == "OK");
+  r.pollFilters();
+  assert(r.filter.isPending() && r.remote(STATUS) == second);
+  assert(!disk.exists(FILTER_RULES_FILE) && Repeater(disk).cli(STATUS) == first);
+  ++g_mock_millis;
+  r.pollFilters();
+  assert(!r.filter.isPending() && r.remote(STATUS) == first);
+  assert(Repeater(disk).cli("2 " + BURST).find("infra=3/15s idle") != string::npos);
+
+  // Confirming changes only the saved profile. Keep the live allowance.
+  assert(r.remote("set profile 2").find("filter confirm") != string::npos);
+  assert(r.repeats(advert(ADV_TYPE_REPEATER)));
+  const auto limits = disk.files.at("/advert.bin");
+  assert(r.remote("confirm") == "OK - filter changes saved");
+  assert(disk.files.at("/advert.bin") == limits && Repeater(disk).cli(STATUS) == second);
+  assert(!r.repeats(advert(ADV_TYPE_REPEATER)));
+  assert(r.remote(BURST).find("infra=3/15s left=2") != string::npos);
+  r.remote("set profile 1");
+  assert(r.remote(STATUS) == first);
+  g_mock_millis += FILTER_CONFIRM_TIMEOUT_MS;
+  r.pollFilters();
+  assert(!r.filter.isPending() && r.remote(STATUS) == second);
+  assert(r.remote(BURST).find("infra=3/15s left=3") != string::npos);
+}
+
+void remoteRuleRollback() {
+  fs::FS disk;
+  g_mock_millis = 0;
+  Repeater r(disk);
+  r.ok(STATUS + " client 12 1");
+  Packet sensor = advert(ADV_TYPE_SENSOR);
+  char id[7];
+  Utils::toHex(id, sensor.payload, 3);
+  r.ok(string("add drop advtype eq sensor and source 0x") + id);
+  r.ok("enable 0");
+  const auto saved = disk.files;
+  assert(!r.repeats(sensor) && r.received == 0 && r.cli(STATS) == EMPTY);
+  Packet other = sensor;
+  other.payload[2] ^= 1;
+  assert(!r.filter.evaluate(&other, -40));  // Only the third byte of the source ID differs.
+  assert(r.remote("edit 0 allow advtype eq sensor").find("filter confirm") != string::npos);
+  g_mock_millis += FILTER_CONFIRM_TIMEOUT_MS - 1;  // Leave no time for token refill.
+  assert(r.repeats(sensor) && !r.repeats(advert(ADV_TYPE_SENSOR)));
+  assert(r.received == 2 && r.cli(BURST).find("left=9") != string::npos);
+  const auto stats = r.cli(STATS);
+  ++g_mock_millis;
+  r.pollFilters();
+  assert(!r.filter.isPending() && disk.files == saved);
+  assert(!r.filter.evaluate(&other, -40));
+  assert(!r.repeats(advert(ADV_TYPE_SENSOR)) && r.received == 2);
+  assert(r.cli(STATS) == stats && r.cli(BURST).find("left=9") != string::npos);
+  assert(!r.repeats(advert(ADV_TYPE_CHAT)) && r.received == 3);  // Same key, still limited.
 }
 
 void quotasAndMigration() {
@@ -384,7 +476,7 @@ void manualResets() {
   r.ok(STATUS + " client 12 1");
   r.ok(STATUS + " infra 12 2");
   const auto files = disk.files;
-  auto& a = r.filter.adverts();
+  auto& a = r.adverts;
   Packet c = advert(ADV_TYPE_CHAT), i = advert(ADV_TYPE_REPEATER);
   assert(a.allow(c, hardware) && !a.allow(c, hardware));
   assert(a.allow(i, hardware) && a.allow(i, hardware) && !a.allow(i, hardware));
@@ -424,7 +516,7 @@ void sharedBuckets() {
   r.ok(BURST + " client 2 3");
   r.ok(BURST + " infra 1 4");
   const auto files = disk.files;
-  auto& a = r.filter.adverts();
+  auto& a = r.adverts;
   Packet client = advert(ADV_TYPE_CHAT), infra = advert(ADV_TYPE_REPEATER);
   auto check = [&](Packet p, uint8_t id) {
     p.payload[0] = id;
@@ -475,7 +567,7 @@ void defaultBurstLimits() {
   Repeater r(disk);
   r.ok(STATUS + " client 12 2");
   r.ok(STATUS + " infra 12 1");
-  auto& a = r.filter.adverts();
+  auto& a = r.adverts;
   Packet client = advert(ADV_TYPE_CHAT), infra = advert(ADV_TYPE_REPEATER);
   unsigned clients = 0, repeaters = 0;
   // Distinct keys every four seconds for a quarter hour. The two groups
@@ -542,11 +634,11 @@ void recovery() {
   r.ok(STATUS + " infra 12");
   assert(disk.files.size() == 1 && disk.files.at("/advert.bin").size() == 24);
   Packet p = advert(ADV_TYPE_REPEATER);
-  assert(r.filter.adverts().allow(p, hardware));
+  assert(r.adverts.allow(p, hardware));
   for (size_t limit : {0, 7, 15, 16, 23}) {
     disk.writeLimit = limit;
     r.error(STATUS + " infra off");
-    assert(!r.filter.adverts().allow(p, hardware));
+    assert(!r.adverts.allow(p, hardware));
     assert(Repeater(disk).cli(STATUS) == "advert p1* client=off infra=1/12h storage=ok");
   }
   disk.writeLimit = SIZE_MAX;
@@ -555,7 +647,7 @@ void recovery() {
   assert(Repeater(disk).cli(STATUS) == "advert p1* client=off infra=1/12h storage=ok");
   disk.failRename = "/advert.tmp";
   r.error(STATUS + " infra 24");
-  assert(!r.filter.adverts().allow(p, hardware));
+  assert(!r.adverts.allow(p, hardware));
   assert(r.cli(STATS) == "advert p1\nclient active=0 admit=0 drop=0 (0%)\ninfra active=~1 admit=1 drop=6 (86%)\nsaved=~3.0s");
   Repeater fallback(disk);
   assert(fallback.cli(STATUS) == "advert p1* client=off infra=1/12h storage=backup");
@@ -592,7 +684,7 @@ void recovery() {
   disk.files.at("/advert.bak").push_back(0);
   Repeater damaged(disk);
   assert(damaged.cli(STATUS) == "advert p1* client=off infra=off storage=error");
-  assert(damaged.filter.adverts().allow(p, hardware) && damaged.filter.adverts().allow(p, hardware));
+  assert(damaged.adverts.allow(p, hardware) && damaged.adverts.allow(p, hardware));
   damaged.ok(STATUS + " client 12");
   assert(Repeater(disk).cli(STATUS) == "advert p1* client=2/12h infra=off storage=ok");
 }
@@ -605,6 +697,8 @@ int main() {
   activeRounding();
   saturatedSlice();
   commandsAndProfiles();
+  remoteProfileChanges();
+  remoteRuleRollback();
   quotasAndMigration();
   manualResets();
   sharedBuckets();
