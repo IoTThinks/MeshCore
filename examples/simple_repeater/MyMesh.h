@@ -42,6 +42,7 @@
 // Packet filter engine: -D PACKET_FILTER=1 to enable, -D PACKET_FILTER=0 (or undefined) to leave it out
 #if PACKET_FILTER
   #include "ChannelFilter.h"
+  #include "AdvertThrottle.h"
 #endif
 #include "helpers/PowerSaving.h"
 
@@ -129,6 +130,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   // PowerSaving variant
 #if PACKET_FILTER
   ChannelFilter _filter;   // packet filter rules (two profiles), persisted in /filter_rules.json
+  #if PACKET_ADVERT_THROTTLE
+  AdvertThrottle _adverts;
+  #endif
 #endif
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;

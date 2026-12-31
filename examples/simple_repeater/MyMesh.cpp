@@ -610,6 +610,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
       return false;
     }
   }
+#if PACKET_FILTER && PACKET_ADVERT_THROTTLE
+  // Mesh has verified the signature and delivered this flood advert locally.
+  if (packet->isRouteFlood() && packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
+    return _adverts.allow(*packet, *_radio);
+  }
+#endif
   return true;
 }
 
@@ -1175,6 +1181,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   // PowerSaving variant
 #if PACKET_FILTER
   _filter.load(*_fs);   // packet filter rules
+  #if PACKET_ADVERT_THROTTLE
+  _adverts.load(*_fs, _filter.activeProfileIndex());
+  #endif
 #endif
 
   // establish default-scope
@@ -1677,7 +1686,13 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, ClientInfo* sender, char *
 #if PACKET_FILTER
   } else if (strncmp(command, "filter", 6) == 0 && (command[6] == ' ' || command[6] == '\0')) {
     const char* filter_args = (command[6] == ' ') ? command + 7 : "";
+    #if PACKET_ADVERT_THROTTLE
+    if (_adverts.handleCommand(filter_args, reply, *_fs)) return;
+    #endif
     _filter.handleCommand(filter_args, reply, *_fs, sender);
+    #if PACKET_ADVERT_THROTTLE
+    _adverts.select(_filter.activeProfileIndex());
+    #endif
 #endif
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
@@ -1798,6 +1813,10 @@ void MyMesh::loop() {
   // PowerSaving variant
 #if PACKET_FILTER
   _filter.loop(*_fs);   // roll back an unconfirmed remote filter change after timeout
+  #if PACKET_ADVERT_THROTTLE
+  _adverts.select(_filter.activeProfileIndex());  // Follow a rollback without resetting unchanged history.
+  _adverts.advance(millis());
+  #endif
 #endif
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {

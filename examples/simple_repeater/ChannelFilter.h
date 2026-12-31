@@ -153,6 +153,7 @@ public:
     // Call from the main loop — rolls back an unconfirmed remote change when it times out.
     void loop(FILESYSTEM& fs);
     bool isPending() const { return _pending; }
+    uint8_t activeProfileIndex() const { return _active; }
 
     // --- Evaluation ---------------------------------------------------------
 
