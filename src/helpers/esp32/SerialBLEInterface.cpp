@@ -35,7 +35,7 @@ static esp_power_level_t bleTxPowerLevel(int8_t dbm) {
 }
 
 // PowerSaving variant
-static uint16_t bleIntervalUnits(uint16_t ms, float unit_ms) {
+static uint16_t bleIntervalUnits(float ms, float unit_ms) {
   uint16_t units = (uint16_t)(ms / unit_ms + 0.5f);
   return units < 6 ? 6 : units;   // BLE minimum is 7.5 ms
 }
@@ -92,12 +92,16 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   pRxCharacteristic->setCallbacks(this);
 
   pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
-  // PowerSaving variant
-  if (_adv_ms) {
-    uint16_t units = bleIntervalUnits(_adv_ms, BLE_ADV_UNIT_MS);
-    pServer->getAdvertising()->setMinInterval(units);
-    pServer->getAdvertising()->setMaxInterval(units);
-  }
+}
+
+void SerialBLEInterface::startAdvertising(bool fast) {
+  _fast_adv = fast;
+  _adv_started = millis();
+  auto* adv = pServer->getAdvertising();
+  const uint16_t units = bleIntervalUnits(fast ? 20.0f : 546.25f, BLE_ADV_UNIT_MS);
+  adv->setMinInterval(units);
+  adv->setMaxInterval(units);
+  adv->start();
 }
 
 // PowerSaving variant
@@ -273,7 +277,7 @@ void SerialBLEInterface::enable() {
   //pServer->getAdvertising()->setMinInterval(500);
   //pServer->getAdvertising()->setMaxInterval(1000);
 
-  pServer->getAdvertising()->start();
+  startAdvertising(true);
   adv_restart_time = 0;
 }
 
@@ -368,10 +372,15 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     oldDeviceConnected = deviceConnected;
   }
 
-  if (adv_restart_time && millis() >= adv_restart_time) {
+  if (_isEnabled && _fast_adv && !adv_restart_time &&
+      millis() - _adv_started >= 30000UL && !pServer->getConnectedCount()) {
+    pServer->getAdvertising()->stop();
+    startAdvertising(false);
+  }
+  if (_isEnabled && adv_restart_time && (int32_t)(millis() - adv_restart_time) >= 0) {
     if (pServer->getConnectedCount() == 0) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> re-starting advertising");
-      pServer->getAdvertising()->start();  // re-Start advertising
+      startAdvertising(true);
     }
     adv_restart_time = 0;
   }

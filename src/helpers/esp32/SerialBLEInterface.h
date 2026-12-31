@@ -22,7 +22,9 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
 
   // PowerSaving variant
   // BLE power tuning
-  uint16_t _adv_ms = 200;   // Advertising interval. 0 = stack default
+  unsigned long _adv_started = 0;
+  bool _fast_adv = false;
+  void startAdvertising(bool fast);
   int8_t _tx_dbm = 3;        // TX Power. ESP32 default is +3 dBm
   uint16_t _conn_ms = 60;   // Idle connection interval. 0 = leave the interval to the phone
   uint8_t _conn_latency = 1; // Idle slave latency (also the iOS-safe cap)
