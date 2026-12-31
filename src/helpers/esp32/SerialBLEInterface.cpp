@@ -142,7 +142,9 @@ void SerialBLEInterface::setFastProfile(bool fast) {
 // (raw-RX log, adverts, queued messages) are driven by mesh traffic, and counting
 // those would keep flipping a busy link back to the fast profile forever.
 void SerialBLEInterface::noteActivity() {
-  _last_activity = millis();
+  const unsigned long now = millis();
+  if (now - _last_activity > SYNC_BURST_WINDOW_MS) _burst = 0;
+  _last_activity = now;
   if (_fast || !_conn_ms || !_sync_ms) return;   // switching disabled, or already fast
 
   if (++_burst < SYNC_BURST_FRAMES) return;
