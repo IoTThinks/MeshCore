@@ -59,14 +59,14 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
   }
 }
 
-void SerialBLEInterface::pollConnParams() {
+void SerialBLEInterface::pollConnParams(bool received) {
   if (!_isDeviceConnected) return;
   uint32_t now = millis();
   uint32_t quiet = now - _last_input;
   if (BLE_EXTENDED_IDLE_SECONDS && quiet >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) _profile = Extended;
   else if (_profile == Sync && quiet >= 3000) _profile = Idle;
   if (quiet >= 2000) _burst = 0;
-  if (recv_queue_len) {  // Only count frames from the phone.
+  if (received) {  // Only count frames from the phone.
     _last_input = now;
     if (++_burst >= 3) _profile = Sync;
   }
@@ -317,7 +317,6 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
-  pollConnParams();
   if (send_queue_len > 0) {
     if (!isConnected()) {
       BLE_DEBUG_PRINTLN("writeBytes: connection invalid, clearing send queue");
@@ -359,9 +358,12 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     BLE_DEBUG_PRINTLN("readBytes: sz=%u, hdr=%u", (unsigned)len, (unsigned)dest[0]);
     
     shiftRecvQueueLeft();
+    pollConnParams(len > 0);
     return len;
   }
   
+  pollConnParams(false);
+
   // Advertising watchdog: periodically check if advertising is running, restart if not
   // Only run when truly disconnected (no connection handle), not during connection establishment
   unsigned long now = millis();

@@ -19,7 +19,7 @@ class SerialBLEInterface : public BaseSerialInterface {
   Profile _profile, _requested;
   uint32_t _last_input, _last_request;
   uint8_t _burst, _retries;
-  void pollConnParams();
+  void pollConnParams(bool received);
 
   struct Frame {
     uint8_t len;
