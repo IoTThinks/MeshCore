@@ -132,6 +132,7 @@ void SerialBLEInterface::applyConnParams() {
 // Flip between the two profiles and tell the phone about it.
 void SerialBLEInterface::setFastProfile(bool fast) {
   _fast = fast;
+  _extended = false;
   _burst = 0;
   applyConnParams();
 }
@@ -141,7 +142,9 @@ void SerialBLEInterface::setFastProfile(bool fast) {
 // (raw-RX log, adverts, queued messages) are driven by mesh traffic, and counting
 // those would keep flipping a busy link back to the fast profile forever.
 void SerialBLEInterface::noteActivity() {
-  _last_activity = millis();
+  const unsigned long now = millis();
+  if (now - _last_activity > SYNC_BURST_WINDOW_MS) _burst = 0;
+  _last_activity = now;
   if (_fast || !_conn_ms || !_sync_ms) return;   // switching disabled, or already fast
 
   if (++_burst < SYNC_BURST_FRAMES) return;
@@ -155,6 +158,13 @@ void SerialBLEInterface::pollConnParams() {
   if (!deviceConnected || !_conn_ms || !_sync_ms) return;
 
   unsigned long quiet_ms = millis() - _last_activity;
+  if (_extended) return;
+  if (BLE_EXTENDED_IDLE_SECONDS && quiet_ms >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) {
+    _extended = true;
+    _fast = false;
+    pServer->updateConnParams(_peer_bda, 60, 72, 4, 400);  // 75-90 ms, 4 s timeout
+    return;
+  }
   if (_fast) {
     if (quiet_ms <= (unsigned long) _quiet_s * 1000UL) return;
 

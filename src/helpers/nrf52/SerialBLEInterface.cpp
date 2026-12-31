@@ -11,8 +11,8 @@
 // Connection parameters (units: interval=1.25ms, timeout=10ms)
 #define BLE_MIN_CONN_INTERVAL      12     // 15ms
 #define BLE_MAX_CONN_INTERVAL      24     // 30ms
-#define BLE_SLAVE_LATENCY          4
-#define BLE_CONN_SUP_TIMEOUT       200    // 2000ms
+#define BLE_SLAVE_LATENCY          0
+#define BLE_CONN_SUP_TIMEOUT       400    // 4000ms
 
 // Advertising parameters
 #define BLE_ADV_INTERVAL_MIN       32     // 20ms (units: 0.625ms)
@@ -48,31 +48,43 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: onSecured handle=0x%04X", connection_handle);
   if (instance) {
     if (instance->isValidConnection(connection_handle, true)) {
+      instance->_last_input = millis();
+      instance->_burst = instance->_retries = 0;
+      instance->_profile = Sync;
+      instance->_requested = Unset;
       instance->_isDeviceConnected = true;
-      
-      // Connection interval units: 1.25ms, supervision timeout units: 10ms
-      // Apple: "The product will not read or use the parameters in the Peripheral Preferred Connection Parameters characteristic."
-      // So we explicitly set it here to make Android & Apple match
-      ble_gap_conn_params_t conn_params;
-      conn_params.min_conn_interval = BLE_MIN_CONN_INTERVAL;
-      conn_params.max_conn_interval = BLE_MAX_CONN_INTERVAL;
-      conn_params.slave_latency = BLE_SLAVE_LATENCY;
-      conn_params.conn_sup_timeout = BLE_CONN_SUP_TIMEOUT;
-      
-      uint32_t err_code = sd_ble_gap_conn_param_update(connection_handle, &conn_params);
-      if (err_code == NRF_SUCCESS) {
-        BLE_DEBUG_PRINTLN("Connection parameter update requested: %u-%ums interval, latency=%u, %ums timeout",
-                         conn_params.min_conn_interval * 5 / 4,  // convert to ms (1.25ms units)
-                         conn_params.max_conn_interval * 5 / 4,
-                         conn_params.slave_latency,
-                         conn_params.conn_sup_timeout * 10);  // convert to ms (10ms units)
-      } else {
-        BLE_DEBUG_PRINTLN("Failed to request connection parameter update: %lu", err_code);
-      }
     } else {
       BLE_DEBUG_PRINTLN("onSecured: ignoring stale/duplicate callback");
     }
   }
+}
+
+void SerialBLEInterface::pollConnParams() {
+  if (!_isDeviceConnected) return;
+  uint32_t now = millis();
+  uint32_t quiet = now - _last_input;
+  if (BLE_EXTENDED_IDLE_SECONDS && quiet >= BLE_EXTENDED_IDLE_SECONDS * 1000UL) _profile = Extended;
+  else if (_profile == Sync && quiet >= 3000) _profile = Idle;
+  if (quiet >= 2000) _burst = 0;
+  if (recv_queue_len) {  // Only count frames from the phone.
+    _last_input = now;
+    if (++_burst >= 3) _profile = Sync;
+  }
+  if (_profile == _requested || (_retries && now - _last_request < 500)) return;
+
+  // NULL requests the sync timing configured in the PPCP.
+  const ble_gap_conn_params_t idle = {48, 60, 4, 400};  // 60-75 ms
+  const ble_gap_conn_params_t extended = {60, 72, 4, 400};  // 75-90 ms
+  const auto* params = _profile == Extended ? &extended : _profile == Idle ? &idle : nullptr;
+  uint32_t result = sd_ble_gap_conn_param_update(_conn_handle, params);
+  if (result == NRF_ERROR_BUSY && _retries < 3) {
+    _last_request = now;
+    _retries++;
+    return;
+  }
+  _retries = 0;
+  _requested = _profile;
+  BLE_DEBUG_PRINTLN("Connection profile %u request: %lu", (unsigned)_profile, result);
 }
 
 bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t const passkey[6], bool match_request) {
@@ -101,6 +113,11 @@ void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t a
 void SerialBLEInterface::onBLEEvent(ble_evt_t* evt) {
   if (!instance) return;
   
+  if (evt->header.evt_id == BLE_GAP_EVT_CONN_PARAM_UPDATE) {
+    const auto& p = evt->evt.gap_evt.params.conn_param_update.conn_params;
+    BLE_DEBUG_PRINTLN("Negotiated interval=%u latency=%u timeout=%u",
+                      p.max_conn_interval, p.slave_latency, p.conn_sup_timeout);
+  }
   if (evt->header.evt_id == BLE_GAP_EVT_CONN_PARAM_UPDATE_REQUEST) {
     uint16_t conn_handle = evt->evt.gap_evt.conn_handle;
     if (instance->isValidConnection(conn_handle)) {
@@ -300,6 +317,7 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+  pollConnParams();
   if (send_queue_len > 0) {
     if (!isConnected()) {
       BLE_DEBUG_PRINTLN("writeBytes: connection invalid, clearing send queue");

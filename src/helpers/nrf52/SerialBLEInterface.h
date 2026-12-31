@@ -15,6 +15,11 @@ class SerialBLEInterface : public BaseSerialInterface {
   uint16_t _conn_handle;
   unsigned long _last_health_check;
   unsigned long _last_retry_attempt;
+  enum Profile { Unset, Sync, Idle, Extended };
+  Profile _profile, _requested;
+  uint32_t _last_input, _last_request;
+  uint8_t _burst, _retries;
+  void pollConnParams();
 
   struct Frame {
     uint8_t len;
