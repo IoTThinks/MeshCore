@@ -9,6 +9,9 @@
 
 // PowerSaving variant
 #include "helpers/PowerSaving.h"
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(BLE_PIN_CODE) && defined(COMPANION_RTC_RC_FAST_DIV256)
+#include <helpers/esp32/CompanionClock.h>
+#endif
 
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
@@ -140,6 +143,9 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(BLE_PIN_CODE) && defined(COMPANION_RTC_RC_FAST_DIV256)
+  prepareCompanionClock();
+#endif
   Serial.begin(115200);
   board.begin();
 
