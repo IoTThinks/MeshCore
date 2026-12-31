@@ -1,6 +1,7 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#include <helpers/CompanionWake.h>
 
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
@@ -160,6 +161,9 @@ void setup() {
   }
 #endif
 
+#if defined(BLE_PIN_CODE) && (defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM))
+  CompanionWake::begin(board.getIRQGpio());  // before RadioLib or BLE can signal
+#endif
   if (!radio_init()) { halt(); }
 
   fast_rng.begin(radio_driver.getRngSeed());
@@ -372,24 +376,6 @@ void loop() {
 #endif
 
   // PowerSaving variant
-  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
-#if defined(NRF52_PLATFORM)
-    board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
-#elif defined(ESP32_PLATFORM)
-  #if defined(BLE_PIN_CODE)
-      if (!bluetooth_interface.isReadBusy() && !bluetooth_interface.isWriteBusy()) { // BLE is not busy
-        vTaskDelay(pdMS_TO_TICKS(10));                                               // attempt to sleep
-      }
-  #elif defined(ENABLE_USB_INTERFACE)
-    if (!PowerSaving::hasUsbPendingWork() && 
-        !usb_serial_interface.isReadBusy() && !usb_serial_interface.isWriteBusy()) {
-      vTaskDelay(pdMS_TO_TICKS(10)); // attempt to sleep
-    }
-#endif
-#endif
-  }
-
-  // PowerSaving variant
 #if defined(ESP32_PLATFORM)
   static uint8_t applied_powersaving = the_mesh.getNodePrefs()->powersaving_enabled;
   if (the_mesh.getNodePrefs()->powersaving_enabled != applied_powersaving) { // changed via CLI
@@ -400,6 +386,57 @@ void loop() {
   // no auto light sleep while connected to USB host
   PowerSaving::updateUsbPowerLocks();
 #endif
+
+  if (the_mesh.getNodePrefs()->powersaving_enabled) {
+#if defined(ESP32_PLATFORM) && defined(BLE_PIN_CODE)
+    bool poll = radio_driver.needsFrequentPolling() || PowerSaving::hasUsbPendingWork();
+#ifdef ENABLE_WIFI_INTERFACE
+    poll |= wifi_enabled && wifi_ssid[0];
+#endif
+    uint32_t limit = poll ? 10 : 100;
+#if ESP32_HW_USB_CDC && CONFIG_PM_ENABLE && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+    // RXPS runs on the radio. An IRQ, a BLE event or an earlier deadline ends the wait.
+    if (!poll && bluetooth_interface.isEnabled() && !bluetooth_interface.isConnected() &&
+        radio_driver.getRxPowerSavingStatus().armed) {
+      auto gps = sensors.getLocationProvider();
+      if (!gps || !gps->isActive()) limit = 250;
+    }
+#endif
+#ifdef DISPLAY_CLASS
+    if (limit > 100 && ui_task.hasDisplay() && display.isOn()) limit = 100;
+    limit = ui_task.idleDelayMs(limit);
+#endif
+    limit = the_mesh.idleDelayMs(limit);
+    if (!the_mesh.isCLIRescue()) limit = bluetooth_interface.idleDelayMs(limit);
+    CompanionWake::wait(limit);
+#elif defined(NRF52_PLATFORM) && defined(BLE_PIN_CODE)
+    // Keep button and sensor polling bounded even with no radio activity.
+    uint32_t limit = the_mesh.idleDelayMs(12);
+    if (limit) {
+      auto gps = sensors.getLocationProvider();
+      bool poll = radio_driver.needsFrequentPolling() || board.isExternalPowered() ||
+                  (gps ? gps->isActive() : the_mesh.getNodePrefs()->gps_enabled);
+#ifdef DISPLAY_CLASS
+      poll |= ui_task.hasDisplay() && display.isOn();
+#endif
+      if (!the_mesh.isCLIRescue()) limit = bluetooth_interface.idleDelayMs(limit);
+      if (poll || !limit) {
+        board.sleep(0);
+      } else {
+        board.onBeforeLightSleep();
+        CompanionWake::wait(limit);
+        board.onAfterLightSleep();
+      }
+    }
+#elif defined(NRF52_PLATFORM)
+    if (!the_mesh.hasPendingWork()) board.sleep(0);
+#elif defined(ESP32_PLATFORM) && defined(ENABLE_USB_INTERFACE)
+    if (!the_mesh.hasPendingWork() && !PowerSaving::hasUsbPendingWork() &&
+        !usb_serial_interface.isReadBusy() && !usb_serial_interface.isWriteBusy()) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+#endif
+  }
 
 #ifdef ENABLE_WIFI_INTERFACE
   if (wifi_enabled) {

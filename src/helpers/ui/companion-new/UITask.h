@@ -114,6 +114,9 @@ public:
   int  getMsgCount() const { return _msgcount; }
   bool hasDisplay() const { return _display != NULL; }
   bool isButtonPressed() const;
+#if defined(ESP32_PLATFORM) && defined(BLE_PIN_CODE)
+  uint32_t idleDelayMs(uint32_t limit);
+#endif
 #if UI_HAS_JOYSTICK
   bool isLocked() const { return _locked; }
 #endif

@@ -1,5 +1,6 @@
 #include "SerialBLEInterface.h"
 #include "esp_mac.h"
+#include <helpers/CompanionWake.h>
 
 // See the following for generating UUIDs:
 // https://www.uuidgenerator.net/
@@ -203,6 +204,7 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
     pServer->disconnect(pServer->getConnId());
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
   }
+  CompanionWake::signal();
 }
 
 // -------- BLEServerCallbacks methods
@@ -228,6 +230,7 @@ void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   if (_isEnabled) {
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
   }
+  CompanionWake::signal();
 }
 
 // -------- BLECharacteristicCallbacks methods
@@ -249,6 +252,7 @@ void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gat
     if (xQueueSend(recv_queue, &frame, 0) != pdTRUE) {
       BLE_DEBUG_PRINTLN("ERROR: onWrite(), recv_queue is full!");
     }
+    CompanionWake::signal();
   }
 }
 
@@ -318,7 +322,20 @@ bool SerialBLEInterface::isReadBusy() const {
 }
 
 bool SerialBLEInterface::isWriteBusy() const {
-  return millis() < _last_write + BLE_WRITE_MIN_INTERVAL;   // still too soon to start another write?
+  return millis() - _last_write < BLE_WRITE_MIN_INTERVAL;
+}
+
+unsigned long SerialBLEInterface::idleDelayMs(unsigned long limit) const {
+  if (!_isEnabled) return limit;
+  if (isReadBusy()) return 0;
+  if (adv_restart_time) {
+    int32_t left = (int32_t)(adv_restart_time - millis());
+    if (left <= 0) return 0;
+    limit = min(limit, (unsigned long)left);
+  }
+  if (!send_queue_len) return limit;
+  unsigned long elapsed = millis() - _last_write;
+  return elapsed >= BLE_WRITE_MIN_INTERVAL ? 0 : min(limit, BLE_WRITE_MIN_INTERVAL - elapsed);
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
@@ -326,7 +343,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
   pollConnParams();
 
   if (send_queue_len > 0   // first, check send queue
-    && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
+    && !isWriteBusy()    // space the writes apart
   ) {
     _last_write = millis();
     pTxCharacteristic->setValue(send_queue[0].buf, send_queue[0].len);

@@ -117,6 +117,7 @@ public:
   bool isReadBusy() const override;
 
   bool isWriteBusy() const override;
+  unsigned long idleDelayMs(unsigned long limit) const;
   size_t writeFrame(const uint8_t src[], size_t len) override;
   size_t checkRecvFrame(uint8_t dest[]) override;
 };
