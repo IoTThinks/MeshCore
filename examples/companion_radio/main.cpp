@@ -219,6 +219,9 @@ void setup() {
     prefix = "";
     ble_name = the_mesh.getNodePrefs()->ble_name;
   }
+#if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
+  bluetooth_interface.setTxPower(the_mesh.getNodePrefs()->ble_tx_dbm);
+#endif
   bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
 #endif
