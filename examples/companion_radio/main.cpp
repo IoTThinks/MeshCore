@@ -220,6 +220,10 @@ void setup() {
     ble_name = the_mesh.getNodePrefs()->ble_name;
   }
   bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
+#if defined(NRF52_PLATFORM)
+  // Stop Bluefruit's blink timer before advertising starts.
+  if (the_mesh.getNodePrefs()->powersaving_enabled) Bluefruit.autoConnLed(false);
+#endif
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
 #endif
 
