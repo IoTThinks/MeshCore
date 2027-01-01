@@ -134,7 +134,7 @@ void SerialBLEInterface::applyConnParams() {
   if (timeout < 400) timeout = 400;
   if (timeout > 600) timeout = 600;
 
-#if CONFIG_IDF_TARGET_ESP32S3
+#if MESHCORE_BLE_CONN_READBACK
   // Bluedroid can time out on duplicate updates or reject a burst request
   // while a previous change is in flight. Keep only the latest target.
   esp_gap_conn_params_t actual{};
@@ -188,7 +188,7 @@ void SerialBLEInterface::noteActivity() {
 void SerialBLEInterface::pollConnParams() {
   if (!deviceConnected || !_conn_ms || !_sync_ms) return;
 
-#if CONFIG_IDF_TARGET_ESP32S3
+#if MESHCORE_BLE_CONN_READBACK
   // Recheck on an ordinary loop pass without waking the CPU for it.
   if (_params_deferred && millis() - _checked_at >= 100) applyConnParams();
 #endif
@@ -239,7 +239,7 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
     // Start on the fast profile so the app's first sync is quick; the link
     // drops to the idle profile once it goes quiet (see pollConnParams).
     _last_activity = millis();
-#if CONFIG_IDF_TARGET_ESP32S3
+#if MESHCORE_BLE_CONN_READBACK
     _pending_min = 0;
     _params_deferred = false;
 #endif
