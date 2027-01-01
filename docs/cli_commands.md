@@ -328,13 +328,19 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
-#### View or change LoRa FEM LNA gating during RX power saving
+#### View or change LoRa FEM gating during RX power saving
 
-- `get radio.fem.rxps` reports the setting, any inactive reason, and the number of successful light sleeps in which the ULP drove the LNA bypass pin.
-- `set radio.fem.rxps on|off` saves the setting. The default is `on`.
+- `get radio.fem.rxps` reports the setting, any inactive reason, and the number of
+  successful light sleeps with FEM gating.
+- `set radio.fem.rxps on|off` saves the setting.
+  The default is `on` except on V4.2 (default `off`).
 - Supported in room server and non-bridge repeater builds for Heltec V4.3, V4.3 R8, Wireless Tracker V2 and T096. Companion and bridge builds return `Error: unsupported` on these boards.
+- Heltec V4.2 (GC1109) supports FEM shutdown in non-bridge repeater builds only.
+  When gating is ready, the periodic MCU sleep interval is 30 s instead of 1 s.
+  Radio RXPS windows are unchanged; V4.2 does not support `radio.fem.rxgain`.
 - On the T096 (nRF52), GPIOTE and PPI drive the LNA bypass pin instead of the ULP. The nRF52 wakes on every interrupt, so the counter grows much faster there: it counts every short MCU sleep in which the radio slept.
-- Gating requires the external LNA enabled, radio RX power saving armed, and MCU power saving enabled after the startup delay. The counter resets at boot.
+- Gating requires the external LNA enabled (on boards with switchable LNA), radio RX power
+  saving armed, and MCU power saving enabled after the startup delay. The counter resets at boot.
 
 ---
 

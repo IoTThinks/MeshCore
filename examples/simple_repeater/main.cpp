@@ -218,7 +218,12 @@ void loop() {
 #else
     if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000) &&
         !PowerSaving::hasUsbPendingWork()) { // To check if it is time to sleep
+#if defined(HELTEC_LORA_V4) && defined(ENABLE_GC1109_RXPS_GATE)
+      // Fewer ULP handovers for GC1109; keep the original V4.3 interval.
+      board.sleep(board.femRxpsGate().gc1109GatingReady() ? 30 : 1);
+#else
       board.sleep(1);                        // Sleep. Wake up after a while or when receiving a LoRa packet
+#endif
     }
 #endif
   }

@@ -15,7 +15,13 @@ class HeltecV4Board : public ESP32Board {
   KeyValueStore* _prefs = NULL;
 
   // PowerSaving variant
-  FemRxpsGate fem_rxps_gate{P_LORA_BUSY, P_LORA_KCT8103L_PA_CTX};
+  FemRxpsGate fem_rxps_gate{P_LORA_BUSY, P_LORA_KCT8103L_PA_CTX, P_LORA_GC1109_PA_EN};
+  bool femRxpsSupported() const {
+    return fem_rxps_gate.gc1109Selected() || loRaFEMControl.isLnaCanControl();
+  }
+  bool femRxpsNormalRx() const {
+    return fem_rxps_gate.gc1109Selected() || isLoRaFemLnaEnabled();
+  }
 
   bool setLoRaFemLnaEnabled(bool enable);
   bool isLoRaFemLnaEnabled() const;
