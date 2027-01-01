@@ -1,5 +1,10 @@
 #include "helpers/PowerSaving.h"
 
+#if defined(BLE_PIN_CODE) && CONFIG_IDF_TARGET_ESP32S3
+#include <soc/rtc.h>
+#include <esp_private/esp_clk.h>
+#endif
+
 #if defined(ESP32_PLATFORM)
 // PowerSaving for companions
 void PowerSaving::applyCompanionPowerSaving(bool powersaving_enabled) {
@@ -11,6 +16,20 @@ void PowerSaving::applyCompanionPowerSaving(bool powersaving_enabled) {
 }
 
 void PowerSaving::enableCompanionPowerSaving() {
+#if defined(BLE_PIN_CODE) && CONFIG_IDF_TARGET_ESP32S3
+  // Use the 8MD256 slow clock: BLE wakes ~2ms early instead of 7% of the sleep time
+  if (rtc_clk_slow_freq_get() == RTC_SLOW_FREQ_RTC) {
+    rtc_clk_8m_enable(true, true);
+    rtc_clk_slow_freq_set(RTC_SLOW_FREQ_8MD256);
+    uint32_t cal = rtc_clk_cal(RTC_CAL_RTC_MUX, 1024);
+    if (cal == 0) { // Clock not running: go back
+      rtc_clk_slow_freq_set(RTC_SLOW_FREQ_RTC);
+      cal = rtc_clk_cal(RTC_CAL_RTC_MUX, 1024);
+    }
+    esp_clk_slowclk_cal_set(cal);
+  }
+#endif
+
 #if defined(BLE_PIN_CODE) && !CONFIG_IDF_TARGET_ESP32C6
   // Enable BLE sleep
   esp_bt_sleep_enable();
