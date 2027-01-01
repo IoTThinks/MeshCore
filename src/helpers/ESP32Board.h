@@ -249,10 +249,12 @@ public:
     if (reason == ESP_RST_DEEPSLEEP) {
       return;  // ESP-IDF preserves system time across deep sleep
     }
-    // All other resets (power-on, crash, WDT, brownout) lose system time.
-    // Restore from RTC backup if valid, otherwise use hardcoded seed.
+    // The RTC can keep advancing during a warm reset or firmware upload.
+    // Only fall back to the last saved second if system time fell behind.
     struct timeval tv;
     if (_rtc_backup_magic == RTC_BACKUP_MAGIC && _rtc_backup_time > RTC_TIME_MIN) {
+      const int64_t current = time(nullptr);
+      if (current >= _rtc_backup_time && current <= UINT32_MAX) return;
       tv.tv_sec = _rtc_backup_time;
     } else {
       tv.tv_sec = RTC_TIME_MIN;
