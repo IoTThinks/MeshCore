@@ -16,6 +16,7 @@
 // Suffix printed after the level so an unguarded profile is never mistaken for
 // an ordinary one, in both the `set` echo and the `get` report.
 static const char* rxPowerSavingLevelTag(uint8_t level) {
+  if (level == RX_POWERSAVING_OPTIMIZED) return "(optimized)";
   if (isRxPowerSavingRiskyWorkingMaxLevel(level)) return "(riskyWorkingMax)";
   if (isRxPowerSavingOverdriveLevel(level)) return "(overdrive)";
   return "";
@@ -81,9 +82,10 @@ bool RXPowerSavingCLI::set(const char* value, uint8_t sf, float bw,
     preamble = RX_POWERSAVING_PROFILE_PREAMBLE;
     level_requested = true;
     preamble_overridden = true;
-  } else if (strcmp(value, "balanced") == 0) {
+  } else if (strcmp(value, "balanced") == 0 || strcmp(value, "optimized") == 0) {
     proposed.enabled = 1;
-    level = RX_POWERSAVING_BALANCED_LEVEL;
+    level = strcmp(value, "optimized") == 0 ? RX_POWERSAVING_OPTIMIZED
+                                             : RX_POWERSAVING_BALANCED_LEVEL;
     preamble = RX_POWERSAVING_PROFILE_PREAMBLE;
     level_requested = true;
     preamble_overridden = true;
@@ -91,7 +93,7 @@ bool RXPowerSavingCLI::set(const char* value, uint8_t sf, float bw,
     char input[128];
     if (strlen(value) >= sizeof(input)) {
       snprintf(reply, reply_size,
-               "ERROR: use off|on|conservative|balanced|max|overdrive|riskyWorkingMax|level <1-10>|<rx_us> <sleep_us>");
+               "ERROR: use off|on|conservative|balanced|optimized|max|overdrive|riskyWorkingMax|level <1-10>|<rx_us> <sleep_us>");
       return false;
     }
     strcpy(input, value);
@@ -156,7 +158,7 @@ bool RXPowerSavingCLI::set(const char* value, uint8_t sf, float bw,
       proposed.enabled = 1;
     } else {
       snprintf(reply, reply_size,
-               "ERROR: use off|on|conservative|balanced|max|overdrive|riskyWorkingMax|level <1-10>|<rx_us> <sleep_us>");
+               "ERROR: use off|on|conservative|balanced|optimized|max|overdrive|riskyWorkingMax|level <1-10>|<rx_us> <sleep_us>");
       return false;
     }
   }
@@ -202,7 +204,7 @@ bool RXPowerSavingCLI::set(const char* value, uint8_t sf, float bw,
     proposed.level = 0;
     proposed.preamble = 0;
   }
-  if (control) control->setRxPowerSavingLevel(proposed.level);
+  if (control) control->setRxPowerSavingLevel(rxPowerSavingDriverLevel(proposed.level, sf, bw, control));
 
   bool applied = control != nullptr
       ? control->setRxPowerSaving(proposed.enabled != 0, proposed.rx_us, proposed.sleep_us)

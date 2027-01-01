@@ -163,9 +163,46 @@ void ensureRxPowerSavingDefaults(uint32_t* rx_us, uint32_t* sleep_us) {
   if (!isValidRxPowerSavingPeriod(*sleep_us)) *sleep_us = RX_POWERSAVING_DEFAULT_SLEEP_US;
 }
 
+// A short preamble limits the gap between usable RX windows. The initial
+// listen window only needs to trigger detection. The SX1262 wrapper separately
+// extends reception through the header of a long (P32) packet.
+static bool optimizedWindow(uint8_t sf, float bw, float capture, uint32_t transition_us,
+                            uint32_t* rx_us, uint32_t* sleep_us) {
+  if (sf < 5 || sf > 8 || !isfinite(bw) || bw < 7.8f || bw > 500.0f ||
+      capture != RX_POWERSAVING_CAPTURE_COST_SYMBOLS) return false;
+
+  const double symbol_ticks = 64.0 * (1UL << sf) / bw;
+  // Bound by the symbol durations at SF8/BW500 and SF5/BW7.8.
+  if (symbol_ticks < 0.512 * 64.0 || symbol_ticks > 4.103 * 64.0) return false;
+  const double listen = sf <= 6 ? 6.0 : 4.0;
+  // Reserve two extra symbols for arrivals just before sleep and 0.2 symbol of timing margin.
+  const double gap = 16.0 - capture - 2.0 - 0.2;
+  const double sleep_ticks = floor(gap * symbol_ticks - transition_us * 8.0 / 125);
+  if (sleep_ticks < RX_POWERSAVING_MIN_SLEEP_MARGIN_US * 8.0 / 125) return false;
+
+  // Round listening up and the gap down. RadioLib subtracts startup once.
+  *rx_us = rxPowerSavingTickToUs((uint32_t)ceil(listen * symbol_ticks));
+  *sleep_us = transition_us + rxPowerSavingTickToUs((uint32_t)sleep_ticks);
+  return true;
+}
+
+uint8_t rxPowerSavingDriverLevel(uint8_t level, uint8_t sf, float bw,
+                                 const RxPowerSavingControl* control) {
+  if (level != RX_POWERSAVING_OPTIMIZED) return level;
+  uint32_t rx, sleep;
+  return optimizedWindow(sf, bw, rxPowerSavingCaptureCost(control),
+                         rxPowerSavingTransition(control), &rx, &sleep)
+      ? 0 : RX_POWERSAVING_BALANCED_LEVEL;
+}
+
 bool recalcRxPowerSavingFromLevel(uint8_t level, uint8_t sf, float bw, uint8_t preamble,
                                   uint32_t* rx_us, uint32_t* sleep_us,
                                   float capture_cost_symbols, uint32_t transition_us) {
+  if (level == RX_POWERSAVING_OPTIMIZED) {
+    if (optimizedWindow(sf, bw, capture_cost_symbols, transition_us, rx_us, sleep_us)) return true;
+    level = RX_POWERSAVING_BALANCED_LEVEL;
+    preamble = RX_POWERSAVING_PROFILE_PREAMBLE;
+  }
   if (level < 1 || level > RX_POWERSAVING_RISKY_WORKING_MAX_LEVEL) return false;
   if (preamble == 0) preamble = rxPowerSavingPreambleForSF(sf);
 
@@ -188,7 +225,7 @@ bool normalizeRxPowerSavingConfig(RxPowerSavingConfig* config, uint8_t sf, float
   if (config == nullptr || sf < 5 || sf > 12 || !isfinite(bw) || bw <= 0) return false;
   RxPowerSavingConfig proposed = *config;
   proposed.enabled = proposed.enabled ? 1 : 0;
-  if (proposed.level > RX_POWERSAVING_RISKY_WORKING_MAX_LEVEL) {
+  if (proposed.level > RX_POWERSAVING_OPTIMIZED) {
     proposed.level = RX_POWERSAVING_BALANCED_LEVEL;
   }
   if (proposed.preamble != 0 && proposed.preamble != 16 && proposed.preamble != 32) {
@@ -212,7 +249,7 @@ bool applyRxPowerSavingConfig(RxPowerSavingConfig* config, uint8_t sf, float bw,
   const bool valid = !config->enabled || normalizeRxPowerSavingConfig(
       config, sf, bw, rxPowerSavingCaptureCost(control), rxPowerSavingTransition(control));
   if (control == nullptr) return !config->enabled;
-  control->setRxPowerSavingLevel(config->level);
+  control->setRxPowerSavingLevel(rxPowerSavingDriverLevel(config->level, sf, bw, control));
   const bool accepted = control->setRxPowerSaving(
       config->enabled && valid, config->rx_us, config->sleep_us);
   control->setRxPowerSavingConfigError(!valid);
