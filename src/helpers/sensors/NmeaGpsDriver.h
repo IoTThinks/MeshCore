@@ -108,6 +108,9 @@ class NmeaGpsDriver : public GpsDriver {
     int _hardwareEnablePin = -1;
     int _hardwareEnableActive = HIGH;
     bool _started = false;
+#if defined(NRF52_PLATFORM) || defined(ESP32_PLATFORM)
+    bool _ownsSerial = false;
+#endif
 #if !GPS_SWITCH_IS_HARDWARE
     bool _requestedOn = false;
     bool _switchStateKnown = false;
@@ -118,7 +121,12 @@ class NmeaGpsDriver : public GpsDriver {
     void startHardware() {
         if (_hardwareSerial == nullptr || _started) return;
 
-        if (_hardwareSerial != nullptr) {
+#if defined(NRF52_PLATFORM) || defined(ESP32_PLATFORM)
+        // Leave a port opened by the board or another driver alone.
+        _ownsSerial = !(*_hardwareSerial);
+        if (_ownsSerial)
+#endif
+        {
             if (_txPin != -1 && _rxPin != -1) {
                 _hardwareSerial->setPins(_txPin, _rxPin);
             }
@@ -182,6 +190,9 @@ class NmeaGpsDriver : public GpsDriver {
     }
 
     void detectBaudRate() {
+#if defined(NRF52_PLATFORM) || defined(ESP32_PLATFORM)
+        if (!_ownsSerial) return;
+#endif
         const uint32_t configured = _baudRate;
         if (tryBaudRate(configured)) return;
         for (uint8_t i = 0; i < _probeCount; i++) {
@@ -194,6 +205,19 @@ class NmeaGpsDriver : public GpsDriver {
     void stopHardware() {
         if (!_started) return;
 
+#if defined(NRF52_PLATFORM) || defined(ESP32_PLATFORM)
+        // Some boards already closed the port while putting the GPS to sleep.
+        if (_ownsSerial && *_hardwareSerial) {
+            _hardwareSerial->end();
+#ifdef ESP32_PLATFORM
+            // Leave no pull-up or output driving an unpowered receiver.
+            if (_txPin >= 0 && _rxPin >= 0) {
+                pinMode(_txPin, INPUT);
+                pinMode(_rxPin, INPUT);
+            }
+#endif
+        }
+#endif
         if (_enablePin != -1) digitalWrite(_enablePin, !_enableActive);
         if (_resetPin != -1) digitalWrite(_resetPin, _resetActive);
 
@@ -320,7 +344,7 @@ public:
     }
 
     int available() {
-        return _hardwareSerial == nullptr ? 0 : _hardwareSerial->available();
+        return _started && _hardwareSerial ? _hardwareSerial->available() : 0;
     }
 
     int read() {
@@ -332,7 +356,7 @@ public:
     }
 
     void sendNmeaSentence(const char* sentence) {
-        if (_hardwareSerial == nullptr || sentence == nullptr || sentence[0] != '$') return;
+        if (!_started || _hardwareSerial == nullptr || sentence == nullptr || sentence[0] != '$') return;
 
         uint8_t checksum = 0;
         const char* p = sentence + 1;
