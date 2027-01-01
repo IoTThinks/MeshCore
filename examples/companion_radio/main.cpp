@@ -378,7 +378,7 @@ void loop() {
 #elif defined(ESP32_PLATFORM)
   #if defined(BLE_PIN_CODE)
       if (!bluetooth_interface.isReadBusy() && !bluetooth_interface.isWriteBusy()) { // BLE is not busy
-        vTaskDelay(pdMS_TO_TICKS(10));                                               // attempt to sleep
+        vTaskDelay(pdMS_TO_TICKS(50));                                               // attempt to sleep
       }
   #elif defined(ENABLE_USB_INTERFACE)
     if (!PowerSaving::hasUsbPendingWork() && 

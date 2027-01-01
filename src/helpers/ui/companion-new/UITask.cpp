@@ -1284,9 +1284,12 @@ void UITask::loop() {
 
 #ifdef AUTO_SHUTDOWN_MILLIVOLTS
   if (millis() > next_batt_chck) {
+    // PowerSaving variant
+    // Need 3 low readings in a row: ignore TX voltage sag
+    static uint8_t low_batt_count = 0;
     uint16_t milliVolts = getBattMilliVolts();
     if (milliVolts > 0 && milliVolts < AUTO_SHUTDOWN_MILLIVOLTS) {
-      if(!board.isExternalPowered()) {
+      if(!board.isExternalPowered() && ++low_batt_count >= 3) {
         if (_display != NULL) {
           _display->startFrame();
           _display->setTextSize(2);
@@ -1298,6 +1301,8 @@ void UITask::loop() {
         }
         shutdown();
       }
+    } else {
+      low_batt_count = 0;
     }
     next_batt_chck = millis() + 8000;
   }

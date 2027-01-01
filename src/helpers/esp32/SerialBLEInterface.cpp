@@ -318,7 +318,8 @@ bool SerialBLEInterface::isReadBusy() const {
 }
 
 bool SerialBLEInterface::isWriteBusy() const {
-  return millis() < _last_write + BLE_WRITE_MIN_INTERVAL;   // still too soon to start another write?
+  // PowerSaving variant
+  return millis() - _last_write < BLE_WRITE_MIN_INTERVAL;   // safe across millis() rollover
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
@@ -326,7 +327,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
   pollConnParams();
 
   if (send_queue_len > 0   // first, check send queue
-    && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
+    && !isWriteBusy()    // PơwerSaving variant, space the writes apart
   ) {
     _last_write = millis();
     pTxCharacteristic->setValue(send_queue[0].buf, send_queue[0].len);
