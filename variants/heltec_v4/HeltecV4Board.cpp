@@ -10,6 +10,9 @@ void HeltecV4Board::begin() {
     // PowerSaving variant
     fem_rxps_gate.begin();
     loRaFEMControl.init();
+#ifdef ENABLE_GC1109_RXPS_GATE
+    fem_rxps_gate.selectGC1109(loRaFEMControl.getFEMType() == GC1109_PA);
+#endif
 
     periph_power.begin();
     esp_reset_reason_t reason = esp_reset_reason();
@@ -93,7 +96,7 @@ void HeltecV4Board::attachDynamicPrefs(KeyValueStore* prefs) {
 
 // PowerSaving variant
 void HeltecV4Board::onBeforeLightSleep() {
-  fem_rxps_gate.beforeSleep(loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled());
+  fem_rxps_gate.beforeSleep(femRxpsSupported(), femRxpsNormalRx());
 }
 
 // PowerSaving variant
@@ -103,7 +106,7 @@ void HeltecV4Board::onAfterLightSleep(bool slept) {
 
 bool HeltecV4Board::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   // PowerSaving variant
-  if (fem_rxps_gate.handleCommand(command, reply, loRaFEMControl.isLnaCanControl(), isLoRaFemLnaEnabled())) {
+  if (fem_rxps_gate.handleCommand(command, reply, femRxpsSupported(), femRxpsNormalRx())) {
     return true;
   }
   if (strcmp(command, "get radio.fem.rxgain") == 0) {
