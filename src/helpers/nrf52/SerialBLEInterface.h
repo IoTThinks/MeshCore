@@ -3,13 +3,10 @@
 #include "../BaseSerialInterface.h"
 #include <bluefruit.h>
 
-#ifndef BLE_TX_POWER
-#define BLE_TX_POWER 4
-#endif
-
 class SerialBLEInterface : public BaseSerialInterface {
   BLEDfu bledfu;
   BLEUart bleuart;
+  int8_t _tx_dbm = 0;
   bool _isEnabled;
   bool _isDeviceConnected;
   uint16_t _conn_handle;
@@ -60,6 +57,7 @@ public:
    * @param pin_code   the BLE security pin
    */
   void begin(const char* prefix, char* name, uint32_t pin_code);
+  void setTxPower(int8_t dbm) { _tx_dbm = dbm; }
 
   void disconnect();
   void enable() override;
