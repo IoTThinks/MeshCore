@@ -155,7 +155,12 @@ class CustomSX1262 : public SX1262 {
       RADIOLIB_ASSERT(state);
       state = setRxSymbolTimeout(symbolTimeout);
       RADIOLIB_ASSERT(state);
+      // RadioLib stages the RX packet parameters from the same cache as TX.
+      // Accept both 16- and 32-symbol senders without lengthening our own TX.
+      const uint16_t savedPreamble = preambleLengthLoRa;
+      if (savedPreamble < 32) preambleLengthLoRa = 32;
       state = SX1262::startReceiveDutyCycle(rxPeriod, sleepPeriod, irqFlags, irqMask);
+      preambleLengthLoRa = savedPreamble;
       if (state == RADIOLIB_ERR_NONE) {
         // RadioLib stages RX through standby, which leaves a host-controlled
         // RXEN switch in IDLE. Set it back to RX for the whole duty-cycle;
